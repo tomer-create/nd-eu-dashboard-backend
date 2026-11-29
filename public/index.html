@@ -86,6 +86,14 @@
   select.month-picker { border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary);
     border-radius: 8px; padding: 8px 12px; font-size: 12.5px; font-weight: 600; font-family: inherit; cursor: pointer; }
 
+  .range-box { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .range-box[hidden] { display: none; }
+  .range-box input[type=date] { border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); border-radius: 8px; padding: 7px 8px; font-size: 12.5px; font-family: inherit; }
+  .range-box .range-dash { color: var(--text-muted); }
+  .range-box button { border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); border-radius: 8px; padding: 7px 11px; font-size: 12.5px; font-weight: 600; font-family: inherit; cursor: pointer; }
+  .range-box button.range-apply { background: var(--text-primary); color: var(--surface-1); }
+  .range-box .range-msg { color: #c0392b; font-size: 12px; flex-basis: 100%; }
+  .range-box .range-msg:empty { display: none; }
   .sync-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border);
     background: var(--surface-1); color: var(--text-primary); border-radius: 8px; padding: 8px 13px;
     font-size: 12.5px; font-weight: 650; font-family: inherit; cursor: pointer; }
@@ -623,6 +631,11 @@
       <div class="site-tabs" id="site-tabs"></div>
       <select class="site-picker-mobile" id="site-picker-mobile"></select>
       <select class="month-picker" id="month-picker"></select>
+      <span class="range-box" id="range-box" hidden>
+        <input type="date" id="range-from" aria-label="From date"><span class="range-dash">–</span><input type="date" id="range-to" aria-label="To date">
+        <button type="button" class="range-apply" id="range-apply">Apply</button><button type="button" class="range-cancel" id="range-cancel">Cancel</button>
+        <span class="range-msg" id="range-msg" role="alert"></span>
+      </span>
       <button class="sync-btn" id="sync-btn" type="button">
         <span class="spin"></span><span class="sync-icon">⟳</span> Sync
       </button>
@@ -842,10 +855,98 @@ function escText(v) { return String(v === null || v === undefined ? '' : v).repl
 // shifted every date a day early for viewers west of UTC (2026-10-29 review).
 function isoDate(d) { return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth()+1) + '-' + pad2(d.getUTCDate()); }
 
+// Custom dates (2026-11-29, Tomer: "on the date selection add option to enter
+// specific dates for example 22-28.11"). A custom period is a "range key",
+// 'R:<start>:<end>' (end exclusive), used as state.month, so every cache keyed
+// by 'site|month' is unique per range. Inside one calendar month only: the P&L
+// sheet (goals, Other Costs, sheet channels) is monthly, so for a range its
+// figures are spread by day (scaleSheetForRange) and goals are left out.
+const RANGE_KEY_RE = /^R:(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})$/;
+const MONTH_KEYS_ORDER = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function isRangeKey(p) { return typeof p === 'string' && RANGE_KEY_RE.test(p); }
+function rangeOfKey(p) { const m = RANGE_KEY_RE.exec(p || ''); return m ? { start: m[1], end: m[2] } : null; }
+function makeRangeKey(startISO, endInclusiveISO) {
+  const end = new Date(Date.parse(endInclusiveISO + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+  return 'R:' + startISO + ':' + end;
+}
+function rangeDaysCount(r) { return Math.round((Date.parse(r.end + 'T00:00:00Z') - Date.parse(r.start + 'T00:00:00Z')) / 86400000); }
+function rangeLabel(key) {
+  const r = rangeOfKey(key); if (!r) return '';
+  const s = new Date(r.start + 'T00:00:00Z'), e = new Date(Date.parse(r.end + 'T00:00:00Z') - 86400000);
+  const mon = d => MONTH_KEYS_ORDER[d.getUTCMonth()];
+  if (rangeDaysCount(r) === 1) return s.getUTCDate() + ' ' + mon(s) + ' 2026';
+  if (s.getUTCMonth() === e.getUTCMonth()) return s.getUTCDate() + '–' + e.getUTCDate() + ' ' + mon(e) + ' 2026';
+  return s.getUTCDate() + ' ' + mon(s) + ' – ' + e.getUTCDate() + ' ' + mon(e) + ' 2026';
+}
+// Month key of the sheet column a range reads (its start month).
+function rangeMonthKey(key) { const r = rangeOfKey(key); return r ? MONTH_KEYS_ORDER[Number(r.start.slice(5, 7)) - 1] : null; }
+// A virtual month per site for the range: the structure of the start month's
+// snapshot with every figure emptied and no goals — the live pull fills it.
+function ensureRangeBase(key) {
+  const mKey = rangeMonthKey(key);
+  if (!mKey) return;
+  Object.keys(DATA.sites).forEach(site => {
+    if (DATA.sites[site].months[key]) return;
+    const src = DATA.sites[site].months[mKey];
+    if (!src) return;
+    const md = JSON.parse(JSON.stringify(src));
+    md.is_current = false; md.has_actual = false; md.range_period = true;
+    (md.kpis || []).forEach(k => { k.goal = null; k.pct_of_goal = null; k.actual = 0; k.yoy = null; k.met_goal = null; });
+    (md.channels || []).forEach(c => { c.spend_goal = null; c.revenue_goal = null; c.roas_goal = null; if ('spend_actual' in c) c.spend_actual = 0; if ('revenue_actual' in c) c.revenue_actual = 0; c.roas = null; c.revenue_ratio = null; });
+    (md.other_costs || []).forEach(o => { o.goal = null; o.actual = 0; o.ratio_of_total = null; });
+    md.total_other_costs_actual = 0; md.total_other_costs_goal = null;
+    DATA.sites[site].months[key] = md;
+  });
+  DATA.meta.month_full_names[key] = rangeLabel(key);
+}
+// The sheet's figures for the month are spread by day: a closed month's
+// column covers every day of the month, the month in progress's covers the
+// days so far. factor = days in the range ÷ days the sheet column covers.
+function rangeSheetFactor(key) {
+  const r = rangeOfKey(key); if (!r) return 1;
+  const mKey = rangeMonthKey(key);
+  const mi = MONTH_INDEX[mKey];
+  let covered = new Date(Date.UTC(2026, mi + 1, 0)).getUTCDate();
+  if (mKey === DATA.meta.current_month) {
+    const now = new Date();
+    covered = Math.min(covered, Math.max(1, now.getDate()));
+  }
+  return Math.min(1, rangeDaysCount(r) / covered);
+}
+// Channels whose revenue / spend come only from the monthly P&L sheet.
+const RANGE_SHEET_CHANNELS = ['TikTok Affiliates', 'TikTok Organic', 'Collabs Affiliate'];
+// Order-driven lines (boxes, shipping, pick & pack) follow the share of the
+// month's orders that fall in the range when the month's own pull is in; the
+// rest of the sheet's figures follow the share of days.
+const RANGE_ORDER_LINES = /shipping|^boxes$|pick/i;
+function scaleSheetForRange(body, key, site) {
+  const f = rangeSheetFactor(key);
+  const mc = liveCache[site + '|' + rangeMonthKey(key)];
+  const monthOrders = mc && mc.data && mc.data.kpis ? mc.data.kpis.orders : 0;
+  const rangeOrders = body && body.kpis ? body.kpis.orders : 0;
+  const fo = monthOrders > 0 && rangeOrders >= 0 ? Math.min(1, rangeOrders / monthOrders) : f;
+  const out = JSON.parse(JSON.stringify(body));
+  const sc = (v, k) => (typeof v === 'number' ? v * k : v);
+  if (Array.isArray(out.other_costs)) out.other_costs.forEach(o => { if (o && typeof o.actual === 'number') o.actual = sc(o.actual, RANGE_ORDER_LINES.test(o.label) ? fo : f); });
+  if (typeof out.pnl_total_cost_actual === 'number') {
+    // Total Cost spread by day, plus the difference the order-driven lines make when they follow orders.
+    const orderLines = (Array.isArray(body.other_costs) ? body.other_costs : []).filter(o => o && typeof o.actual === 'number' && RANGE_ORDER_LINES.test(o.label)).reduce((t, o) => t + o.actual, 0);
+    out.pnl_total_cost_actual = sc(out.pnl_total_cost_actual, f) + orderLines * (fo - f);
+  }
+  if (out.kpis && typeof out.kpis.blended_marketing_spend === 'number') out.kpis.blended_marketing_spend = sc(out.kpis.blended_marketing_spend, f);
+  if (Array.isArray(out.channels)) out.channels.forEach(c => {
+    if (!c || c.no_data) return;
+    if (RANGE_SHEET_CHANNELS.includes(c.label)) { c.spend_actual = sc(c.spend_actual, f); c.revenue_actual = sc(c.revenue_actual, f); }
+    else if (/^Attentive/.test(c.label)) { c.spend_actual = sc(c.spend_actual, f); }
+  });
+  return { data: out, sig: monthOrders + '|' + f };
+}
+
 // Returns { start, end } (end-exclusive) for a given site's month, in 2026.
 // The current month uses today as the end date (month-to-date); a completed
 // month uses the full calendar month.
 function monthDateRange(month, isCurrent) {
+  if (isRangeKey(month)) return rangeOfKey(month);
   const mi = MONTH_INDEX[month];
   const start = new Date(Date.UTC(2026, mi, 1));
   let end;
@@ -973,6 +1074,15 @@ function momSheetCostFactor(live) {
   if (!live || !/^\d{4}-\d{2}-\d{2}$/.test(live.start || '') || !/^\d{4}-\d{2}-\d{2}$/.test(live.end || '')) return 1;
   const s = new Date(live.start + 'T00:00:00Z'), e = new Date(live.end + 'T00:00:00Z');
   const days = Math.round((e - s) / 86400000);
+  // Custom dates (2026-11-29): the MoM period can start anywhere in the month —
+  // use its own range against the days of the month it sits in.
+  const mr = live.mom && live.mom.range && /^\d{4}-\d{2}-\d{2}$/.test(live.mom.range.start || '') && /^\d{4}-\d{2}-\d{2}$/.test(live.mom.range.end || '') ? live.mom.range : null;
+  if (mr && s.getUTCDate() !== 1) {
+    const ms = new Date(mr.start + 'T00:00:00Z'), me = new Date(mr.end + 'T00:00:00Z');
+    const mdays = Math.round((me - ms) / 86400000);
+    const inMonth = new Date(Date.UTC(ms.getUTCFullYear(), ms.getUTCMonth() + 1, 0)).getUTCDate();
+    return mdays > 0 && mdays < inMonth ? mdays / inMonth : 1;
+  }
   const priorDays = new Date(Date.UTC(s.getUTCFullYear(), s.getUTCMonth(), 0)).getUTCDate();
   const fullMonth = e.getUTCDate() === 1 && e.getUTCMonth() === (s.getUTCMonth() + 1) % 12;
   if (!(days > 0) || s.getUTCDate() !== 1 || fullMonth || days >= priorDays) return 1;
@@ -1617,9 +1727,18 @@ function mergeLiveIntoMonthData(monthData, live, site) {
 // version if this site+month has been synced this session, else the
 // embedded snapshot.
 function getSingleSiteMonthData(site, month) {
+  if (isRangeKey(month)) ensureRangeBase(month);
   const base = DATA.sites[site].months[month];
   const cached = liveCache[site + '|' + month];
-  return applyProfitRule(applyPpcFeeRule(site, applyCollabsSpendRule(site, applyPickPackRule(site, applyCogsRule(site, cached ? mergeLiveIntoMonthData(base, cached.data, site) : base)))));
+  let liveData = cached ? cached.data : null;
+  if (cached && isRangeKey(month)) {
+    // Custom dates: the monthly sheet figures spread over the range (see scaleSheetForRange).
+    const mc = liveCache[site + '|' + rangeMonthKey(month)];
+    const sig = (mc && mc.data && mc.data.kpis ? mc.data.kpis.orders : 0) + '|' + rangeSheetFactor(month);
+    if (!cached.scaled || cached.scaledSig !== sig) { const r = scaleSheetForRange(cached.data, month, site); cached.scaled = r.data; cached.scaledSig = r.sig; }
+    liveData = cached.scaled;
+  }
+  return applyProfitRule(applyPpcFeeRule(site, applyCollabsSpendRule(site, applyPickPackRule(site, applyCogsRule(site, cached ? mergeLiveIntoMonthData(base, liveData, site) : base)))));
 }
 // Profit / Profit Margin from the costs the dashboard shows (2026-11-24,
 // Tomer: "check the profit margin looks like the number is incorrect").
@@ -1952,6 +2071,7 @@ function ytdLabel() {
 function monthLabelText() {
   if (state.month === 'YTD') return ytdLabel();
   if (isQuarter(state.month)) return quarterLabel(state.month);
+  if (isRangeKey(state.month)) return rangeLabel(state.month);
   return DATA.meta.month_full_names[state.month] + ' 2026';
 }
 function isCombinedView() { return isMultiMonth(state.month) || state.site === 'all'; }
@@ -2010,6 +2130,7 @@ function syncTargetMonth() { return state.month === 'YTD' ? DATA.meta.current_mo
 // is already closed); a closed quarter syncs its own 3 months; a single
 // month syncs itself.
 function syncTargetMonths() {
+  if (isRangeKey(state.month)) return [state.month, rangeMonthKey(state.month)]; // the month's own pull gives the order totals the sheet costs are spread by
   if (state.month === 'YTD') return [DATA.meta.current_month];
   if (isQuarter(state.month)) return isQuarterInProgress(state.month) ? [DATA.meta.current_month] : quarterMonths(state.month);
   return [state.month];
@@ -2803,6 +2924,7 @@ function monthNeedsPull(month) {
 // Breakdown's five buckets) cover the whole period instead of falling back
 // to the snapshot baked into this page. The current month is pulled first.
 function autoTargetMonths() {
+  if (isRangeKey(state.month)) return [state.month, rangeMonthKey(state.month)];
   const ms = periodMonths(state.month);
   const cur = DATA.meta.current_month;
   return ms.includes(cur) ? [cur].concat(ms.filter(m => m !== cur)) : ms;
@@ -4662,6 +4784,7 @@ function ttPriorRanges() {
 // this dashboard's own 2026 months. null when there's no fair comparison.
 function ttSheetCostsPrev() {
   const p = state.month, cur = DATA.meta.current_month, keys = Object.keys(MONTH_INDEX);
+  if (isRangeKey(p)) return null; // the sheet's previous month is a whole month — not comparable to a few days
   let months = null;
   if (isQuarter(p)) months = (!isQuarterInProgress(p) && PREV_QUARTER[p]) ? quarterMonths(PREV_QUARTER[p]) : null;
   else if (p !== 'YTD' && p !== cur) { const i = MONTH_INDEX[p]; months = i > 0 ? [keys[i - 1]] : null; }
@@ -7210,7 +7333,7 @@ function renderHeadline(dCur, dLy) {
       chart = `<div class="hl-chart"><div class="hl-none">Loading daily figures…</div></div>`;
     } else {
       const w = goalPct === null ? 0 : Math.max(0, Math.min(goalPct * 100, 100));
-      chart = `<div class="hl-chart"><div class="hl-none">${goalPct !== null ? `<div class="hl-goalbar"><i class="${goalCls}" style="width:${w.toFixed(1)}%"></i></div>` : ''}<span>${h.series ? '' : 'Monthly figure (P&L sheet)'}</span></div></div>`;
+      chart = `<div class="hl-chart"><div class="hl-none">${goalPct !== null ? `<div class="hl-goalbar"><i class="${goalCls}" style="width:${w.toFixed(1)}%"></i></div>` : ''}<span>${h.series ? '' : (isRangeKey(state.month) ? 'P&L sheet costs spread by day' : 'Monthly figure (P&L sheet)')}</span></div></div>`;
     }
     return `<div class="hl-card">
       <div class="hl-top"><span class="hl-label">${h.short}</span></div>
@@ -7844,8 +7967,72 @@ function renderMonthPicker() {
     opt.textContent = DATA.meta.month_full_names[mon] + ' 2026' + (mon === DATA.meta.current_month ? ' (current, MTD)' : '');
     el.appendChild(opt);
   });
+  const customOpt = document.createElement('option');
+  customOpt.value = '__custom';
+  customOpt.textContent = 'Custom dates…';
+  el.appendChild(customOpt);
   el.value = state.month;
-  el.addEventListener('change', () => { state.month = el.value; render(); autoSyncForPeriod(); });
+  el.addEventListener('change', () => {
+    if (el.value === '__custom') { el.value = state.month; openRangeBox(); return; }
+    closeRangeBox();
+    state.month = el.value; render(); autoSyncForPeriod();
+  });
+  initRangeBox();
+}
+// ---- Custom dates box (2026-11-29) ----------------------------------------
+function todayISOLocal() { const n = new Date(); return isoDate(new Date(Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()))); }
+// Keeps one extra option in the period menu for the custom range on screen.
+function syncRangeOption() {
+  const el = document.getElementById('month-picker');
+  if (!el) return;
+  el.querySelectorAll('option[data-range]').forEach(o => o.remove());
+  if (isRangeKey(state.month)) {
+    const o = document.createElement('option');
+    o.value = state.month; o.textContent = rangeLabel(state.month); o.dataset.range = '1';
+    el.insertBefore(o, el.querySelector('option[value="__custom"]'));
+  }
+}
+function initRangeBox() {
+  const box = document.getElementById('range-box');
+  if (!box || box.dataset.ready) return;
+  box.dataset.ready = '1';
+  const today = todayISOLocal();
+  const from = document.getElementById('range-from'), to = document.getElementById('range-to');
+  from.min = to.min = '2026-01-01'; from.max = to.max = today;
+  document.getElementById('range-apply').addEventListener('click', applyRangeBox);
+  document.getElementById('range-cancel').addEventListener('click', closeRangeBox);
+  [from, to].forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') applyRangeBox(); }));
+}
+function openRangeBox() {
+  const box = document.getElementById('range-box');
+  const from = document.getElementById('range-from'), to = document.getElementById('range-to');
+  const r = rangeOfKey(state.month);
+  if (r) { from.value = r.start; to.value = new Date(Date.parse(r.end + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10); }
+  else if (!from.value || !to.value) {
+    // Default: the last 7 days, kept inside the current month.
+    const today = todayISOLocal();
+    const monthStart = today.slice(0, 8) + '01';
+    const wk = new Date(Date.parse(today + 'T00:00:00Z') - 6 * 86400000).toISOString().slice(0, 10);
+    from.value = wk < monthStart ? monthStart : wk; to.value = today;
+  }
+  document.getElementById('range-msg').textContent = '';
+  box.hidden = false;
+  from.focus();
+}
+function closeRangeBox() { const box = document.getElementById('range-box'); if (box) box.hidden = true; }
+function applyRangeBox() {
+  const from = document.getElementById('range-from').value, to = document.getElementById('range-to').value;
+  const msg = document.getElementById('range-msg');
+  const today = todayISOLocal();
+  if (!from || !to) { msg.textContent = 'Pick both dates.'; return; }
+  if (from > to) { msg.textContent = 'The first date must not be after the last.'; return; }
+  if (from < '2026-01-01' || to > today) { msg.textContent = 'Dates run from 1 Jan 2026 to today.'; return; }
+  if (from.slice(0, 7) !== to.slice(0, 7)) { msg.textContent = 'Keep the dates inside one month (for longer periods use a quarter or Year to Date).'; return; }
+  msg.textContent = '';
+  state.month = makeRangeKey(from, to);
+  ensureRangeBase(state.month);
+  closeRangeBox();
+  render(); autoSyncForPeriod();
 }
 
 /* ---------------- main render ---------------- */
@@ -7858,6 +8045,7 @@ function render() {
     btn.classList.toggle('active', btn.dataset.site === state.site);
   });
   document.getElementById('site-picker-mobile').value = state.site;
+  syncRangeOption();
   document.getElementById('month-picker').value = state.month;
   updateSyncStatus();
 
@@ -7866,7 +8054,9 @@ function render() {
   // monthData.is_current is true for YTD too (the current month is always
   // one of the 9 months rolled up), so this badge said "Month to date" even
   // while the page title said "Year to Date". Fixed 2026-09-10.
-  const mtdBadge = monthData.is_current
+  const mtdBadge = isRangeKey(state.month)
+    ? '<span class="mtd-flag">Custom dates — P&amp;L sheet costs are spread by day, goals not shown</span>'
+    : monthData.is_current
     ? (state.month === 'YTD'
         ? '<span class="mtd-flag">Year to date — current month in progress</span>'
         : isQuarter(state.month)
