@@ -4940,7 +4940,7 @@ function channelsChangeData() {
       // Refunds by channel (profitability, 2026-11-16), summed across sites in
       // USD like the channels; null when no site returned them.
       let refunds = null, refundSites = 0;
-      const addRf = (acc, v, fx) => { if (!v) return acc; acc = acc || { orders: 0, revenue: 0, refunds: 0, gross: 0, discounts: 0, taxes: 0 }; acc.orders += v.orders || 0; ['revenue', 'refunds', 'gross', 'discounts', 'taxes'].forEach(f => { acc[f] += (v[f] || 0) * fx; }); return acc; };
+      const addRf = (acc, v, fx) => { if (!v) return acc; acc = acc || { orders: 0, revenue: 0, refunds: 0, gross: 0, discounts: 0, taxes: 0 }; acc.orders += v.orders || 0; if (typeof v.us_orders === 'number') acc.us_orders = (acc.us_orders || 0) + v.us_orders; ['revenue', 'refunds', 'gross', 'discounts', 'taxes'].forEach(f => { acc[f] += (v[f] || 0) * fx; }); return acc; };
       const addC = (acc, v, fx) => { if (!v) return acc; acc = acc || { orders: 0, sales: 0 }; acc.orders += v.orders || 0; acc.sales += (v.sales || 0) * fx; return acc; };
       const add = (acc, v, fx) => { if (!v) return acc; acc = acc || { spend: 0, revenue: 0, orders: 0 }; acc.spend += v.spend * fx; acc.revenue += v.revenue * fx; acc.orders += v.orders; return acc; };
       ok.forEach(({ site, body }) => {
@@ -5536,6 +5536,19 @@ function renderChannels(monthData) {
   // the all-orders average that includes Swap.
   const PF_TIKTOK_SHIP_US = 11;
   const pfTikTokUs = (label) => state.site === 'com' && /^TikTok/i.test(label || '');
+  // Other channels (2026-11-29, Tomer: "US orders × $11, non-US × Swap
+  // rate"): on ND.COM a channel's orders are split by shipping country
+  // (Triple Whale pixel orders). US orders pay the US local rate ($11); orders
+  // shipped outside the USA pay the Swap rate = the Swap / Global shipping
+  // lines in Other Costs ÷ all non-US orders of the period. Needs the US
+  // split from Triple Whale; without it the all-orders average is used.
+  const pfSwapLines = pfShipOnlyLines.filter(o => /swap|global|latam|canada/i.test(o.label));
+  const pfSwap = pfSwapLines.reduce((t, o) => t + o.actual, 0);
+  const pfStoreRf = (chg && chg !== 'loading' && !chg.error && chg.refunds) ? chg.refunds.store : null;
+  const pfNonUsStore = pfStoreRf && typeof pfStoreRf.us_orders === 'number' ? Math.max(0, pfStoreRf.orders - pfStoreRf.us_orders) : null;
+  const pfSwapPer = pfNonUsStore ? pfSwap / pfNonUsStore : 0;
+  const pfUsSplit = state.site === 'com' && pfNonUsStore !== null && pfStoreRf.orders > 0;
+  const pfUsShare = (v) => v && v.orders >= 20 && typeof v.us_orders === 'number' ? v.us_orders / v.orders : pfStoreRf.us_orders / pfStoreRf.orders;
   const pfShipPer = pfOrders ? pfShipOnly / pfOrders : 0, pfFulfilPer = pfOrders ? pfFulfil / pfOrders : 0;
   const pfLineName = (o) => o.label.replace(/\s*-?\s*Shipping Cost$/i, ' shipping').replace(/ Fee$/i, '');
   const pfLinesText = (ls) => ls.length ? ls.map(o => `${pfLineName(o)} ${fmtVal(o.actual, 'currency-full')}`).join(' + ') : 'no lines in Other Costs';
@@ -5544,6 +5557,10 @@ function renderChannels(monthData) {
   const pfStoreRet = pfRf && pfRate(pfRf.store) !== null
     ? { r: pfRate(pfRf.store), src: 'store average (all Triple Whale orders)' }
     : (pfRet !== null && pfGross ? { r: pfRet / pfGross, src: 'store average (Returns ÷ Gross Sales)' } : null);
+  const pfChannelRf = (label) => {
+    const key = ATTENTIVE_ROW_KEYS[label] ? 'Attentive' : label;
+    return pfRf ? pfRf.by_label[key] : null;
+  };
   const pfRetFor = (label) => {
     const tt = label === 'TikTok Affiliates' || label === 'TikTok Organic';
     const key = ATTENTIVE_ROW_KEYS[label] ? 'Attentive' : label;
@@ -5565,13 +5582,15 @@ function renderChannels(monthData) {
     const product = net * PF_PRODUCT_COST;
     const estOrders = !(ch.aovOrders > 0);
     const orders = estOrders ? (pfAov ? R / pfAov : 0) : ch.aovOrders;
-    const shipping = orders * (pfTikTokUs(c.label) ? PF_TIKTOK_SHIP_US : pfShipPer), fulfil = orders * pfFulfilPer;
+    const usShare = pfTikTokUs(c.label) ? 1 : pfUsSplit ? pfUsShare(pfChannelRf(c.label)) : null;
+    const shipPerOrder = usShare === null ? pfShipPer : usShare * PF_TIKTOK_SHIP_US + (1 - usShare) * pfSwapPer;
+    const shipping = orders * shipPerOrder, fulfil = orders * pfFulfilPer;
     const ship = shipping + fulfil;
     const spend = c.spend_actual || 0;
     const agency = state.site !== 'il' && PPC_FEE_CHANNELS.includes(c.label) ? spend * PPC_FEE_PCT : 0;
     const profit = net - product - ship - spend - agency;
     // gross = R so the totals / reconciliation below read the same field.
-    return { R, gross: R, returns, ret, net, product, orders, estOrders, ship, shipping, fulfil, spend, agency, profit, margin: R ? profit / R : null };
+    return { R, gross: R, returns, ret, net, product, orders, estOrders, usShare, ship, shipping, fulfil, spend, agency, profit, margin: R ? profit / R : null };
   };
   grouped.forEach(g => { g.chans.forEach((c, j) => { chsByKey[g.key][j].pf = pfCalc(c, chsByKey[g.key][j]); }); });
   const pfSum = (list) => {
@@ -5610,6 +5629,8 @@ function renderChannels(monthData) {
       line('', 'Product cost', `${fmtVal(PF_PRODUCT_COST, 'percent')} of revenue after refunds`, pf.product, '−'),
       pfTikTokUs(c.label)
         ? line('', 'Shipping', `${fmtVal(Math.round(pf.orders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''} × ${fmtVal(PF_TIKTOK_SHIP_US, 'currency-cents')} per order. TikTok orders are US orders, so they use the US local shipping rate ($11, the sheet’s FedEx / UPS / USPS rate) — Swap shipping is only for orders outside the USA, so it is not included`, pf.shipping, '−')
+        : pf.usShare !== null && pf.usShare !== undefined
+        ? line('', 'Shipping', `${fmtVal(Math.round(pf.orders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''}: ${fmtVal(Math.round(pf.orders * pf.usShare), 'number')} shipped in the USA × ${fmtVal(PF_TIKTOK_SHIP_US, 'currency-cents')} (US local rate) + ${fmtVal(Math.round(pf.orders * (1 - pf.usShare)), 'number')} shipped outside the USA × ${fmtVal(pfSwapPer, 'currency-cents')} (Swap rate = ${pfLinesText(pfSwapLines)} ÷ ${fmtVal(pfNonUsStore, 'number')} orders shipped outside the USA in the period). Split by the shipping country of this channel’s orders in Triple Whale`, pf.shipping, '−')
         : line('', 'Shipping', `${fmtVal(Math.round(pf.orders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''} × ${fmtVal(pfShipPer, 'currency-cents')} per order. Per order = carrier shipping in Other Costs (${pfLinesText(pfShipOnlyLines)} = ${fmtVal(pfShipOnly, 'currency-full')}) ÷ ${fmtVal(pfOrders, 'number')} orders in the period`, pf.shipping, '−'),
       line('', 'Fulfilment', `${fmtVal(Math.round(pf.orders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''} × ${fmtVal(pfFulfilPer, 'currency-cents')} per order. Per order = boxes + pick &amp; pack in Other Costs (${pfLinesText(pfFulfilLines)} = ${fmtVal(pfFulfil, 'currency-full')}) ÷ ${fmtVal(pfOrders, 'number')} orders in the period`, pf.fulfil, '−'),
       c.plug && !pf.spend ? '' : line('', 'Ad spend', spendHow, pf.spend, '−'),
@@ -5824,7 +5845,7 @@ function renderChannels(monthData) {
       ${monthData.c4_gross ? `<li><b>Organic</b> — Gross Sales (${fmtVal(monthData.c4_gross, 'currency-full')}, as in Key Metrics) minus every other channel above, so the Total always equals Gross Sales.${monthData.c4_tt_overlap > 0.5 ? ` TikTok Ads and TikTok Affiliates both include ${fmtVal(monthData.c4_tt_overlap, 'currency-full')} of TikTok orders (ads on a creator’s content) — counted once in Organic and in the Total.` : ''} The P&amp;L sheet’s Organic row works the same way, but several channels here come live from Triple Whale rather than from the sheet, so it’s recomputed on the dashboard’s own figures${(() => { const o = monthData.channels.find(c => c.plug); return o && o.sheet_revenue != null ? ` (the sheet’s Organic figure: ${fmtVal(o.sheet_revenue, 'currency-full')})` : ''; })()}.${state.month === DATA.meta.current_month ? ' For the month in progress, channels from the sheet run through its last update, so Organic also picks up the days the sheet hasn’t reached yet.' : ''}</li>` : ''}
       <li><b>Changes (switch: vs last year / vs last ${periodWord})</b> — Triple Whale channels compare the same dates last year and ${prevAvailable ? 'in the previous ' + periodWord : '(no previous period here)'}. Channels from the P&amp;L sheet (Organic, TikTok Affiliates, TikTok Organic, Collabs, Attentive…) have no YoY: the sheet’s 2025 columns only hold Gross and Net Sales, not channels. Their ${momLabel()} compares the previous closed ${periodWord} on this dashboard${isCurMonth ? `; for the month in progress the sheet has one month-to-date figure, so it compares per day — this month’s figure ÷ the days it covers against last month’s full figure ÷ its days (ROAS as is). The days covered come from the sheet’s own Gross Sales as a share of Shopify’s so far${pace ? ` (${Math.round(pace.share * 100)}% of ${pace.elapsed} days ≈ ${pace.curDays.toFixed(1)} days)` : ''}. Those chips have a dotted underline; hover one for details` : ''}. The Total’s changes and Avg order cover the Triple Whale channels. Spend changes are grey — more spend isn’t good or bad by itself. Hover a “—” to see why it’s blank.</li>
       <li><b>Orders</b> — the channel’s attributed orders (the same count as Avg order; ≈ = estimated as revenue ÷ AOV).</li>
-      <li><b>Profit / Margin</b> — Profit = the channel’s revenue after refunds × (1 − 20% product cost) − its orders × (shipping + fulfilment per order${pfPerOrder !== null ? ': ' + fmtVal(pfShipPer, 'currency-cents') + ' shipping + ' + fmtVal(pfFulfilPer, 'currency-cents') + ' fulfilment = ' + fmtVal(pfPerOrder, 'currency-cents') + ' now' : ''}; shipping = the carrier lines in Other Costs, fulfilment = boxes + pick &amp; pack, each ÷ all orders of the period; the TikTok channels’ orders are US orders, so their shipping uses the US local rate of $11 per order, without Swap) − its ad spend × 1.09 (the 9% PPC agency fee, on the channels it covers: TikTok Ads, Google, Meta, Snapchat, Microsoft, Pinterest; ND.IL’s agency fee is a fixed amount in the sheet, so ND.IL channels carry ×1). Refunds use the channel’s own refund rate from Triple Whale (store average under 20 orders). Margin = profit ÷ revenue. Organic’s revenue is Gross Sales − every other channel, so it is before discounts. Click a channel’s row to see the lines. The strip under the summary tiles adds the channels up and shows what’s left to reach Profit in Key Metrics (costs no channel is charged with — TikTok gifting, tools, development… — and the gap between the channels’ own figures and the books).</li>
+      <li><b>Profit / Margin</b> — Profit = the channel’s revenue after refunds × (1 − 20% product cost) − its orders × (shipping + fulfilment per order${pfPerOrder !== null ? ': ' + fmtVal(pfShipPer, 'currency-cents') + ' shipping + ' + fmtVal(pfFulfilPer, 'currency-cents') + ' fulfilment = ' + fmtVal(pfPerOrder, 'currency-cents') + ' now' : ''}; shipping = the carrier lines in Other Costs, fulfilment = boxes + pick &amp; pack, each ÷ all orders of the period; on ND.COM orders shipped in the USA pay the US local rate of $11 and orders shipped outside the USA pay the Swap rate (Swap shipping ÷ non-US orders); TikTok orders are all US orders) − its ad spend × 1.09 (the 9% PPC agency fee, on the channels it covers: TikTok Ads, Google, Meta, Snapchat, Microsoft, Pinterest; ND.IL’s agency fee is a fixed amount in the sheet, so ND.IL channels carry ×1). Refunds use the channel’s own refund rate from Triple Whale (store average under 20 orders). Margin = profit ÷ revenue. Organic’s revenue is Gross Sales − every other channel, so it is before discounts. Click a channel’s row to see the lines. The strip under the summary tiles adds the channels up and shows what’s left to reach Profit in Key Metrics (costs no channel is charged with — TikTok gifting, tools, development… — and the gap between the channels’ own figures and the books).</li>
       ${attNote}
       ${monthData.channels_note ? `<li><b>Sources</b> — ${monthData.channels_note}</li>` : ''}
       ${chg && chg.partial ? '<li>Some sites’ Triple Whale data didn’t load, so the changes cover the rest.</li>' : ''}
