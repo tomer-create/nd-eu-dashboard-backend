@@ -184,7 +184,7 @@
   .c4-pf-legend span { display:inline-flex; align-items:center; gap:5px; }
   .c4-pf-legend i { display:inline-block; width:9px; height:9px; border-radius:2px; }
   .pf-tax { background:#c9c3b6; } .pf-disc { background:#b9a7d8; } .pf-ret { background:#c46f8f; } .pf-prod { background:#9b8b76; }
-  .pf-ship { background:#6f93b8; } .pf-spend { background:var(--series-2); } .pf-profit { background:#2f9e6b; }
+  .pf-ship { background:#6f93b8; } .pf-fulfil { background:#8fb7cf; } .pf-spend { background:var(--series-2); } .pf-profit { background:#2f9e6b; }
   .c4-pf-lines { display:flex; flex-direction:column; }
   .c4-pf-line { display:grid; grid-template-columns:minmax(0,1fr) auto 64px; gap:10px; align-items:baseline; padding:6px 0; border-top:1px solid var(--gridline); font-size:12px; }
   .c4-pf-line:first-child { border-top:none; }
@@ -860,7 +860,7 @@ function isoDate(d) { return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth()+1) 
 // 'R:<start>:<end>' (end exclusive), used as state.month, so every cache keyed
 // by 'site|month' is unique per range. Inside one calendar month only: the P&L
 // sheet (goals, Other Costs, sheet channels) is monthly, so for a range its
-// figures are spread by day (scaleSheetForRange) and goals are left out.
+// figures are spread by day (scaleSheetForRange) and goals are the month’s goals scaled to the days chosen (refreshRangeGoals).
 const RANGE_KEY_RE = /^R:(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})$/;
 const MONTH_KEYS_ORDER = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 function isRangeKey(p) { return typeof p === 'string' && RANGE_KEY_RE.test(p); }
@@ -891,13 +891,36 @@ function ensureRangeBase(key) {
     if (!src) return;
     const md = JSON.parse(JSON.stringify(src));
     md.is_current = false; md.has_actual = false; md.range_period = true;
-    (md.kpis || []).forEach(k => { k.goal = null; k.pct_of_goal = null; k.actual = 0; k.yoy = null; k.met_goal = null; });
-    (md.channels || []).forEach(c => { c.spend_goal = null; c.revenue_goal = null; c.roas_goal = null; if ('spend_actual' in c) c.spend_actual = 0; if ('revenue_actual' in c) c.revenue_actual = 0; c.roas = null; c.revenue_ratio = null; });
-    (md.other_costs || []).forEach(o => { o.goal = null; o.actual = 0; o.ratio_of_total = null; });
-    md.total_other_costs_actual = 0; md.total_other_costs_goal = null;
+    (md.kpis || []).forEach(k => { k.pct_of_goal = null; k.actual = 0; k.yoy = null; k.met_goal = null; });
+    (md.channels || []).forEach(c => { if ('spend_actual' in c) c.spend_actual = 0; if ('revenue_actual' in c) c.revenue_actual = 0; c.roas = null; c.revenue_ratio = null; });
+    (md.other_costs || []).forEach(o => { o.actual = 0; o.ratio_of_total = null; });
+    md.total_other_costs_actual = 0;
+    md.range_src = mKey;
     DATA.sites[site].months[key] = md;
   });
   DATA.meta.month_full_names[key] = rangeLabel(key);
+}
+// Goals follow the dates (2026-11-29, Tomer: "the custom dates data goals
+// should be date relative"): an amount goal (sales, orders, costs, ad spend,
+// revenue, profit) = the month's goal × days in the range ÷ days in the month;
+// a ratio goal (discount / returns ratio, AOV, ROAS, profit margin) is the
+// month's own. Re-read from the month's snapshot each time, so goals the
+// P&L-goals feed loads later are picked up.
+const RANGE_RATIO_GOALS = ['% Discount Ratio', '% Returns Ratio', 'AOV', 'Blended ROAS', 'Profit Margin'];
+function rangeGoalFactor(key) {
+  const r = rangeOfKey(key); const mKey = rangeMonthKey(key);
+  if (!r || !mKey) return 1;
+  return Math.min(1, rangeDaysCount(r) / new Date(Date.UTC(2026, MONTH_INDEX[mKey] + 1, 0)).getUTCDate());
+}
+function refreshRangeGoals(site, key) {
+  const md = DATA.sites[site].months[key], src = md && DATA.sites[site].months[md.range_src];
+  if (!md || !src) return;
+  const g = rangeGoalFactor(key);
+  const sc = v => (typeof v === 'number' ? v * g : v);
+  (md.kpis || []).forEach((k, i) => { const sk = src.kpis && src.kpis[i]; if (!sk || sk.label !== k.label) return; k.goal = RANGE_RATIO_GOALS.includes(k.label) ? sk.goal : sc(sk.goal); });
+  (md.channels || []).forEach((c, i) => { const sc0 = src.channels && src.channels[i]; if (!sc0 || sc0.label !== c.label) return; c.spend_goal = sc(sc0.spend_goal); c.revenue_goal = sc(sc0.revenue_goal); c.roas_goal = sc0.roas_goal; });
+  (md.other_costs || []).forEach((o, i) => { const so = src.other_costs && src.other_costs[i]; if (!so || so.label !== o.label) return; o.goal = sc(so.goal); });
+  md.total_other_costs_goal = sc(src.total_other_costs_goal);
 }
 // The sheet's figures for the month are spread by day: a closed month's
 // column covers every day of the month, the month in progress's covers the
@@ -1727,7 +1750,7 @@ function mergeLiveIntoMonthData(monthData, live, site) {
 // version if this site+month has been synced this session, else the
 // embedded snapshot.
 function getSingleSiteMonthData(site, month) {
-  if (isRangeKey(month)) ensureRangeBase(month);
+  if (isRangeKey(month)) { ensureRangeBase(month); refreshRangeGoals(site, month); }
   const base = DATA.sites[site].months[month];
   const cached = liveCache[site + '|' + month];
   let liveData = cached ? cached.data : null;
@@ -5444,7 +5467,7 @@ function renderChannels(monthData) {
   const grouped = C4_GROUPS.map(g => ({ ...g, chans: activeChannels.filter(c => g.labels.includes(c.label)) }));
   const otherChans = activeChannels.filter(c => !C4_GROUPS.some(g => g.labels.includes(c.label)));
   if (otherChans.length) grouped.push({ key: 'other', name: 'Other channels', chans: otherChans });
-  const theadHtml = `<thead><tr><th style="text-align:left">Channel</th><th>Spend vs budget</th><th>Revenue vs goal</th><th title="Return on ad spend: revenue ÷ spend">ROAS</th><th title="Average order value: channel revenue ÷ attributed orders">Avg order</th><th title="Orders attributed to the channel">Orders</th><th title="Channel revenue ÷ Gross Sales">% of Gross Sales</th><th title="Revenue after refunds × (1 − 20% product cost) − orders × (boxes + shipping + pick &amp; pack per order) − ad spend × 1.09 — click a row to see the lines">Profit</th><th title="Profit ÷ revenue">Margin</th></tr></thead>`;
+  const theadHtml = `<thead><tr><th style="text-align:left">Channel</th><th>Spend vs budget</th><th>Revenue vs goal</th><th title="Return on ad spend: revenue ÷ spend">ROAS</th><th title="Average order value: channel revenue ÷ attributed orders">Avg order</th><th title="Orders attributed to the channel">Orders</th><th title="Channel revenue ÷ Gross Sales">% of Gross Sales</th><th title="Revenue after refunds × (1 − 20% product cost) − orders × (shipping + fulfilment per order) − ad spend × 1.09 — click a row to see the lines">Profit</th><th title="Profit ÷ revenue">Margin</th></tr></thead>`;
   // Paid ads share (2026-11-23, Tomer: "on the Paid ads change the % of Gross
   // Sales to % of total paid ads"): in the Paid ads table each channel's
   // revenue ÷ the Paid ads group's total revenue (its total row = 100%).
@@ -5497,10 +5520,19 @@ function renderChannels(monthData) {
   //              sheet amount (applyPpcFeeRule), so IL channels carry ×1.
   // Margin = profit ÷ revenue.
   const PF_PRODUCT_COST = 0.2;
-  const pfShipLines = pfCostLines(/shipping|^boxes$|pick/i);
-  const pfShip = pfShipLines.reduce((t, o) => t + o.actual, 0);
+  // 2026-11-29 (Tomer: "separate the shipping cost from the fulfilment cost
+  // and show the explanation"): shipping = the carrier lines (US, Swap /
+  // Global-E…); fulfilment = boxes + pick & pack. Each is the line amounts in
+  // Other Costs ÷ all orders of the period, × the channel's orders.
+  const pfShipOnlyLines = pfCostLines(/shipping/i);
+  const pfFulfilLines = pfCostLines(/^boxes$|pick/i);
+  const pfShipSum = (ls) => ls.reduce((t, o) => t + o.actual, 0);
+  const pfShipOnly = pfShipSum(pfShipOnlyLines), pfFulfil = pfShipSum(pfFulfilLines);
+  const pfShip = pfShipOnly + pfFulfil;
   const pfPerOrder = pfOrders && pfShip ? pfShip / pfOrders : null;
-  const pfShipWhat = [...new Set(pfShipLines.map(o => o.label.replace(/\s*-?\s*Shipping Cost$/i, ' shipping').replace(/ Fee$/i, '')))].join(', ');
+  const pfShipPer = pfOrders ? pfShipOnly / pfOrders : 0, pfFulfilPer = pfOrders ? pfFulfil / pfOrders : 0;
+  const pfLineName = (o) => o.label.replace(/\s*-?\s*Shipping Cost$/i, ' shipping').replace(/ Fee$/i, '');
+  const pfLinesText = (ls) => ls.length ? ls.map(o => `${pfLineName(o)} ${fmtVal(o.actual, 'currency-full')}`).join(' + ') : 'no lines in Other Costs';
   const pfRf = chg && chg !== 'loading' && !chg.error ? chg.refunds : null;
   const pfRate = (v) => v && v.revenue > 0 ? v.refunds / v.revenue : null;
   const pfStoreRet = pfRf && pfRate(pfRf.store) !== null
@@ -5527,18 +5559,19 @@ function renderChannels(monthData) {
     const product = net * PF_PRODUCT_COST;
     const estOrders = !(ch.aovOrders > 0);
     const orders = estOrders ? (pfAov ? R / pfAov : 0) : ch.aovOrders;
-    const ship = orders * pfPerOrder;
+    const shipping = orders * pfShipPer, fulfil = orders * pfFulfilPer;
+    const ship = shipping + fulfil;
     const spend = c.spend_actual || 0;
     const agency = state.site !== 'il' && PPC_FEE_CHANNELS.includes(c.label) ? spend * PPC_FEE_PCT : 0;
     const profit = net - product - ship - spend - agency;
     // gross = R so the totals / reconciliation below read the same field.
-    return { R, gross: R, returns, ret, net, product, orders, estOrders, ship, spend, agency, profit, margin: R ? profit / R : null };
+    return { R, gross: R, returns, ret, net, product, orders, estOrders, ship, shipping, fulfil, spend, agency, profit, margin: R ? profit / R : null };
   };
   grouped.forEach(g => { g.chans.forEach((c, j) => { chsByKey[g.key][j].pf = pfCalc(c, chsByKey[g.key][j]); }); });
   const pfSum = (list) => {
     const ps = list.filter(Boolean);
     if (!ps.length) return null;
-    const t = { R: 0, gross: 0, returns: 0, net: 0, product: 0, ship: 0, spend: 0, agency: 0, profit: 0, orders: 0 };
+    const t = { R: 0, gross: 0, returns: 0, net: 0, product: 0, ship: 0, shipping: 0, fulfil: 0, spend: 0, agency: 0, profit: 0, orders: 0 };
     ps.forEach(p => Object.keys(t).forEach(k => { t[k] += p[k] || 0; }));
     t.margin = t.gross ? t.profit / t.gross : null;
     return t;
@@ -5558,7 +5591,7 @@ function renderChannels(monthData) {
   const c4PfDetail = (pf, c) => {
     const pctOf = (v) => pf.R ? fmtVal(v / pf.R, 'percent') : '—';
     const spendAll = pf.spend + pf.agency;
-    const segs = [['ret', 'Returns &amp; refunds', pf.returns], ['prod', 'Product cost', pf.product], ['ship', 'Shipping &amp; fulfilment', pf.ship], ['spend', 'Ad spend', spendAll], ['profit', 'Profit', Math.max(0, pf.profit)]].filter(x => x[2] > 0.5);
+    const segs = [['ret', 'Returns &amp; refunds', pf.returns], ['prod', 'Product cost', pf.product], ['ship', 'Shipping', pf.shipping], ['fulfil', 'Fulfilment', pf.fulfil], ['spend', 'Ad spend', spendAll], ['profit', 'Profit', Math.max(0, pf.profit)]].filter(x => x[2] > 0.5);
     const denom = Math.max(pf.R, segs.reduce((t, x) => t + x[2], 0)) || 1;
     const bar = `<div class="c4-pf-bar" role="img" aria-label="Where ${c4Name(c.label)}’s revenue goes">${segs.map(x => `<i class="pf-${x[0]}" style="width:${(x[2] / denom * 100).toFixed(2)}%" title="${x[1]}: ${fmtVal(x[2], 'currency-full')} (${pctOf(x[2])})"></i>`).join('')}</div>
       <div class="c4-pf-legend">${segs.map(x => `<span><i class="pf-${x[0]}"></i>${x[1]}</span>`).join('')}</div>`;
@@ -5569,7 +5602,8 @@ function renderChannels(monthData) {
       line('is-rev', 'Revenue', c.plug ? 'Gross Sales − every other channel' : 'As in the Revenue column', pf.R, ''),
       line('', 'Returns &amp; refunds', pf.ret ? `${fmtVal(pf.ret.r, 'percent')} refund rate — ${pf.ret.src}` : 'No refund rate for this period', pf.returns, '−'),
       line('', 'Product cost', `${fmtVal(PF_PRODUCT_COST, 'percent')} of revenue after refunds`, pf.product, '−'),
-      line('', 'Shipping &amp; fulfilment', `${fmtVal(Math.round(pf.orders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''} × ${fmtVal(pfPerOrder, 'currency-cents')} per order — ${pfShipWhat} ÷ all orders`, pf.ship, '−'),
+      line('', 'Shipping', `${fmtVal(Math.round(pf.orders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''} × ${fmtVal(pfShipPer, 'currency-cents')} per order. Per order = carrier shipping in Other Costs (${pfLinesText(pfShipOnlyLines)} = ${fmtVal(pfShipOnly, 'currency-full')}) ÷ ${fmtVal(pfOrders, 'number')} orders in the period`, pf.shipping, '−'),
+      line('', 'Fulfilment', `${fmtVal(Math.round(pf.orders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''} × ${fmtVal(pfFulfilPer, 'currency-cents')} per order. Per order = boxes + pick &amp; pack in Other Costs (${pfLinesText(pfFulfilLines)} = ${fmtVal(pfFulfil, 'currency-full')}) ÷ ${fmtVal(pfOrders, 'number')} orders in the period`, pf.fulfil, '−'),
       c.plug && !pf.spend ? '' : line('', 'Ad spend', spendHow, pf.spend, '−'),
       pf.agency > 0.5 ? line('', 'PPC agency fee', `${fmtVal(PPC_FEE_PCT, 'percent')} of the ad spend (spend × 1.09)`, pf.agency, '−') : '',
       `<div class="c4-pf-line is-profit${pf.profit < 0 ? ' is-neg' : ''}"><span class="c4-pf-lbl">Profit</span><span class="c4-pf-val">${pf.profit < -0.5 ? '−' : ''}${fmtVal(Math.abs(pf.profit), 'currency-full')}</span><span class="c4-pf-pct">${pfMargin(pf.margin)}</span></div>`,
@@ -5782,7 +5816,7 @@ function renderChannels(monthData) {
       ${monthData.c4_gross ? `<li><b>Organic</b> — Gross Sales (${fmtVal(monthData.c4_gross, 'currency-full')}, as in Key Metrics) minus every other channel above, so the Total always equals Gross Sales.${monthData.c4_tt_overlap > 0.5 ? ` TikTok Ads and TikTok Affiliates both include ${fmtVal(monthData.c4_tt_overlap, 'currency-full')} of TikTok orders (ads on a creator’s content) — counted once in Organic and in the Total.` : ''} The P&amp;L sheet’s Organic row works the same way, but several channels here come live from Triple Whale rather than from the sheet, so it’s recomputed on the dashboard’s own figures${(() => { const o = monthData.channels.find(c => c.plug); return o && o.sheet_revenue != null ? ` (the sheet’s Organic figure: ${fmtVal(o.sheet_revenue, 'currency-full')})` : ''; })()}.${state.month === DATA.meta.current_month ? ' For the month in progress, channels from the sheet run through its last update, so Organic also picks up the days the sheet hasn’t reached yet.' : ''}</li>` : ''}
       <li><b>Changes (switch: vs last year / vs last ${periodWord})</b> — Triple Whale channels compare the same dates last year and ${prevAvailable ? 'in the previous ' + periodWord : '(no previous period here)'}. Channels from the P&amp;L sheet (Organic, TikTok Affiliates, TikTok Organic, Collabs, Attentive…) have no YoY: the sheet’s 2025 columns only hold Gross and Net Sales, not channels. Their ${momLabel()} compares the previous closed ${periodWord} on this dashboard${isCurMonth ? `; for the month in progress the sheet has one month-to-date figure, so it compares per day — this month’s figure ÷ the days it covers against last month’s full figure ÷ its days (ROAS as is). The days covered come from the sheet’s own Gross Sales as a share of Shopify’s so far${pace ? ` (${Math.round(pace.share * 100)}% of ${pace.elapsed} days ≈ ${pace.curDays.toFixed(1)} days)` : ''}. Those chips have a dotted underline; hover one for details` : ''}. The Total’s changes and Avg order cover the Triple Whale channels. Spend changes are grey — more spend isn’t good or bad by itself. Hover a “—” to see why it’s blank.</li>
       <li><b>Orders</b> — the channel’s attributed orders (the same count as Avg order; ≈ = estimated as revenue ÷ AOV).</li>
-      <li><b>Profit / Margin</b> — Profit = the channel’s revenue after refunds × (1 − 20% product cost) − its orders × (boxes + shipping + pick &amp; pack per order${pfPerOrder !== null ? ', ' + fmtVal(pfPerOrder, 'currency-cents') + ' now' : ''}) − its ad spend × 1.09 (the 9% PPC agency fee, on the channels it covers: TikTok Ads, Google, Meta, Snapchat, Microsoft, Pinterest; ND.IL’s agency fee is a fixed amount in the sheet, so ND.IL channels carry ×1). Refunds use the channel’s own refund rate from Triple Whale (store average under 20 orders). Margin = profit ÷ revenue. Organic’s revenue is Gross Sales − every other channel, so it is before discounts. Click a channel’s row to see the lines. The strip under the summary tiles adds the channels up and shows what’s left to reach Profit in Key Metrics (costs no channel is charged with — TikTok gifting, tools, development… — and the gap between the channels’ own figures and the books).</li>
+      <li><b>Profit / Margin</b> — Profit = the channel’s revenue after refunds × (1 − 20% product cost) − its orders × (shipping + fulfilment per order${pfPerOrder !== null ? ': ' + fmtVal(pfShipPer, 'currency-cents') + ' shipping + ' + fmtVal(pfFulfilPer, 'currency-cents') + ' fulfilment = ' + fmtVal(pfPerOrder, 'currency-cents') + ' now' : ''}; shipping = the carrier lines in Other Costs, fulfilment = boxes + pick &amp; pack, each ÷ all orders of the period) − its ad spend × 1.09 (the 9% PPC agency fee, on the channels it covers: TikTok Ads, Google, Meta, Snapchat, Microsoft, Pinterest; ND.IL’s agency fee is a fixed amount in the sheet, so ND.IL channels carry ×1). Refunds use the channel’s own refund rate from Triple Whale (store average under 20 orders). Margin = profit ÷ revenue. Organic’s revenue is Gross Sales − every other channel, so it is before discounts. Click a channel’s row to see the lines. The strip under the summary tiles adds the channels up and shows what’s left to reach Profit in Key Metrics (costs no channel is charged with — TikTok gifting, tools, development… — and the gap between the channels’ own figures and the books).</li>
       ${attNote}
       ${monthData.channels_note ? `<li><b>Sources</b> — ${monthData.channels_note}</li>` : ''}
       ${chg && chg.partial ? '<li>Some sites’ Triple Whale data didn’t load, so the changes cover the rest.</li>' : ''}
@@ -8055,7 +8089,7 @@ function render() {
   // one of the 9 months rolled up), so this badge said "Month to date" even
   // while the page title said "Year to Date". Fixed 2026-09-10.
   const mtdBadge = isRangeKey(state.month)
-    ? '<span class="mtd-flag">Custom dates — P&amp;L sheet costs are spread by day, goals not shown</span>'
+    ? '<span class="mtd-flag">Custom dates — P&amp;L sheet costs are spread by day, goals are the month’s goals for the days selected</span>'
     : monthData.is_current
     ? (state.month === 'YTD'
         ? '<span class="mtd-flag">Year to date — current month in progress</span>'
