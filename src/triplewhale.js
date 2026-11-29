@@ -618,7 +618,8 @@ async function fetchChannelRefunds(site, start, end) {
       SUM(gross_product_sales) AS gross,
       SUM(discount_amount_for_product) AS discounts,
       SUM(taxes) AS taxes,
-      uniqIf(order_id, shipping_price <= 0) AS free_ship_orders
+      uniqIf(order_id, shipping_price <= 0) AS free_ship_orders,
+      uniqIf(order_id, shipping_country_code = 'US') AS us_orders
     FROM pixel_orders_table
     WHERE event_date >= '${start}' AND event_date < '${end}'
       AND model = 'Last Click'
@@ -641,8 +642,10 @@ async function fetchChannelRefunds(site, start, end) {
   if (!Array.isArray(rows)) return null;
   // free_ship_orders (2026-11-18): orders where the customer paid no
   // shipping — channel profit charges shipping only for those.
-  const F = ['orders', 'revenue', 'refunds', 'gross', 'discounts', 'taxes', 'free_ship_orders'];
-  const zero = () => ({ orders: 0, revenue: 0, refunds: 0, gross: 0, discounts: 0, taxes: 0, free_ship_orders: 0 });
+  // us_orders (2026-11-29, Tomer: shipping by US vs outside-USA orders):
+  // orders whose shipping address is in the US.
+  const F = ['orders', 'revenue', 'refunds', 'gross', 'discounts', 'taxes', 'free_ship_orders', 'us_orders'];
+  const zero = () => ({ orders: 0, revenue: 0, refunds: 0, gross: 0, discounts: 0, taxes: 0, free_ship_orders: 0, us_orders: 0 });
   const add = (acc, r) => { F.forEach((f) => { acc[f] += Number(r[f] || 0); }); };
   const labelOf = new Map(Object.entries(REFUND_LABEL_IDS).flatMap(([label, ids]) => ids.map((id) => [id, label])));
   const byLabel = {};
