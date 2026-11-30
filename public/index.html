@@ -5224,14 +5224,6 @@ function renderChannels(monthData) {
   // Per-row changes: Triple Whale channels from /api/channels-change, P&L
   // sheet channels MoM/QoQ from the previous closed period's own figures
   // (or per day for the month in progress).
-  // TikTok Ads orders (2026-11-30, Tomer: "pull the number of orders from Triple
-  // Whale under the certain channel"): the channel's own pixel orders from
-  // Triple Whale (Last Click, pixel orders table) — not the pixel-joined count,
-  // which is lower for TikTok Ads (6,213 vs 12,338 for Nov 1–29).
-  const twOrdersFor = (label, n) => {
-    const rf = chg && chg !== 'loading' && !chg.error && chg.refunds && chg.refunds.by_label ? chg.refunds.by_label[label] : null;
-    return label === 'TikTok Ads' && rf && rf.orders > 0 ? rf.orders : n;
-  };
   const rowChanges = (c) => {
     if (chgLoading) return { loading: true };
     const t = chgMap[c.label];
@@ -5242,8 +5234,8 @@ function renderChannels(monthData) {
         spend: [chPct(t.cur.spend, t.yoy && t.yoy.spend), hasPrev ? chPct(t.cur.spend, t.prev && t.prev.spend) : null],
         revenue: [chPct(t.cur.revenue, t.yoy && t.yoy.revenue), hasPrev ? chPct(t.cur.revenue, t.prev && t.prev.revenue) : null],
         roas: [chPct(chRoas(t.cur), chRoas(t.yoy)), hasPrev ? chPct(chRoas(t.cur), chRoas(t.prev)) : null],
-        aov: twOrdersFor(c.label, t.cur.orders) ? t.cur.revenue / twOrdersFor(c.label, t.cur.orders) : null,
-        aovRev: twOrdersFor(c.label, t.cur.orders) ? t.cur.revenue : 0, aovOrders: twOrdersFor(c.label, t.cur.orders) || 0,
+        aov: t.cur.orders ? t.cur.revenue / t.cur.orders : null,
+        aovRev: t.cur.orders ? t.cur.revenue : 0, aovOrders: t.cur.orders || 0,
       };
     }
     const p = prevByLabel[c.label];
@@ -5574,7 +5566,7 @@ function renderChannels(monthData) {
     const v = !pfRf ? null : tt ? pfRf.tiktok_shop : pfRf.by_label[key];
     if (v && v.orders >= 20 && pfRate(v) !== null) {
       const name = tt ? 'TikTok Shop' : key === 'Attentive' ? 'Attentive' : key === 'Organic' ? 'organic &amp; direct' : label;
-      return { r: pfRate(v), src: `refunds on the ${fmtVal(v.orders, 'number')} ${name} orders in Triple Whale, applied to the revenue` };
+      return { r: pfRate(v), own: true, src: `refunds on ${name} orders in Triple Whale, applied to the revenue` };
     }
     if (!pfStoreRet) return null;
     return { r: pfStoreRet.r, src: pfStoreRet.src + (v && v.orders ? ` — only ${v.orders} order${v.orders === 1 ? '' : 's'} from this channel` : '') };
@@ -5632,7 +5624,7 @@ function renderChannels(monthData) {
       : ATTENTIVE_ROW_KEYS[c.label] ? 'Attentive’s cost for this channel (P&amp;L sheet)' : c.label === 'Collabs Affiliate' ? 'Collabs commission, as in the Spend column' : 'As in the Spend column';
     const lines = [
       line('is-rev', 'Revenue', c.plug ? 'Gross Sales − every other channel' : 'As in the Revenue column', pf.R, ''),
-      line('', 'Returns &amp; refunds', pf.ret ? pf.ret.src : 'No refund data for this period', pf.returns, '−'),
+      line('', 'Returns &amp; refunds', pf.ret ? (pf.ret.own && !pf.estOrders ? `refunds on the ${fmtVal(Math.round(pf.orders), 'number')} ${c.label} orders in Triple Whale, applied to the revenue` : pf.ret.src) : 'No refund data for this period', pf.returns, '−'),
       line('', 'Product cost', `${fmtVal(PF_PRODUCT_COST, 'percent')} of gross revenue (before refunds)`, pf.product, '−'),
       pfTikTokUs(c.label)
         ? line('', 'Shipping', `${fmtVal(Math.round(pf.orders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''} × ${fmtVal(PF_TIKTOK_SHIP_US, 'currency-cents')} per order. TikTok orders are US orders, so they use the US local shipping rate ($11, the sheet’s FedEx / UPS / USPS rate) — Swap shipping is only for orders outside the USA, so it is not included`, pf.shipping, '−')
@@ -5743,7 +5735,7 @@ function renderChannels(monthData) {
       });
       return cur ? [cur, pri] : null;
     };
-    let tc = null; dataChannels.forEach(c => { const t = chgMap[c.label]; if (t && t.cur) { tc = tc || { spend: 0, revenue: 0, orders: 0 }; tc.spend += t.cur.spend; tc.revenue += t.cur.revenue; tc.orders += twOrdersFor(c.label, t.cur.orders); } });
+    let tc = null; dataChannels.forEach(c => { const t = chgMap[c.label]; if (t && t.cur) { tc = tc || { spend: 0, revenue: 0, orders: 0 }; tc.spend += t.cur.spend; tc.revenue += t.cur.revenue; tc.orders += t.cur.orders; } });
     const py = pair('yoy'), pp = chg && chg.hasPrev ? pair('prev') : null;
     const ch3 = (pr, f) => pr ? (f === 'roas' ? chPct(chRoas(pr[0]), chRoas(pr[1])) : chPct(pr[0][f], pr[1][f])) : null;
     totCh = {
