@@ -1911,15 +1911,17 @@ const COGS_PCT_OF_NET = { com: 0.2, eu: 0.2, il: 0.2 };
 function applyCogsRule(site, md) {
   const pct = COGS_PCT_OF_NET[site];
   if (pct == null || !md || !md.kpis) return md;
-  const net = md.kpis.find(k => k.label === 'Net Sales');
-  if (!net || net.no_data || typeof net.actual !== 'number') return md;
-  // 2026-11-23 (Tomer: "for product cost both should be 20% out of the Net
-  // Sales"): closed months too (not the sheet's 20%-of-gross row).
+  // 2026-11-30 (Tomer: "the product cost in the other costs should be 20% out
+  // of the gross sales"): the base is Gross Sales again, for the COGS tile and
+  // the Other Costs Product Cost line alike. Profit follows through
+  // applyProfitRule, which reads the Product Cost line.
+  const base = md.kpis.find(k => k.label === 'Gross Sales');
+  if (!base || base.no_data || typeof base.actual !== 'number') return md;
   const closedPc = null;
-  const cogs = net.actual * pct;
+  const cogs = base.actual * pct;
   const out = Object.assign({}, md);
   out.kpis = md.kpis.map(k => k.label !== 'COGS' ? k : Object.assign({}, k, {
-    actual: cogs, no_data: false, yoy: net.yoy, mom: net.mom,
+    actual: cogs, no_data: false, yoy: base.yoy, mom: base.mom,
     pct_of_goal: k.goal ? cogs / k.goal : null,
   }));
   if (md.other_costs) {
@@ -1928,7 +1930,7 @@ function applyCogsRule(site, md) {
       if (o.label === 'PR Box Cost + Product Cost') return Object.assign({}, o, { note: 'PR boxes and the products in them, from the P&L sheet' });
       if (o.label !== 'Product Cost') return o;
       delta += cogs - (o.actual || 0);
-      return Object.assign({}, o, { actual: cogs, no_data: false, note: closedPc !== null ? 'P&L sheet (closed month)' : '20% of Net Sales' });
+      return Object.assign({}, o, { actual: cogs, no_data: false, note: closedPc !== null ? 'P&L sheet (closed month)' : '20% of Gross Sales' });
     });
     if (delta && typeof md.total_other_costs_actual === 'number') {
       out.total_other_costs_actual = md.total_other_costs_actual + delta;
