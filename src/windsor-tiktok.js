@@ -40,6 +40,7 @@
 
 const { getPool } = require('./yotpo');
 const tiktokApi = require('./tiktok-api');
+const { readKv, writeKv } = require('./kv-cache');
 
 const WINDSOR_URL = 'https://connectors.windsor.ai/tiktok_shop';
 const WINDSOR_ACCOUNT = 'USLCMMEW2K';
@@ -1227,9 +1228,45 @@ function fetchPayouts(start, end) {
   // The dashboard asks for the same range from several views at once — share
   // one pull (code check 2026-11-05).
   if (payoutInFlight.has(key)) return payoutInFlight.get(key);
+  const p = loadPayouts(start, end).finally(() => payoutInFlight.delete(key));
+  payoutInFlight.set(key, p);
+  return p;
+}
+// Saved copy first (2026-11-30, Tomer: shorter loading time): a fresh saved
+// copy is used as is; a stale one is served at once while a background pull
+// refreshes it; with nothing saved the pull is awaited (as before).
+const PAYOUT_KV = 'tt_payouts_v1';
+const payoutRefreshing = new Set();
+function refreshPayouts(start, end) {
+  const key = `${start}|${end}`;
+  if (payoutRefreshing.has(key)) return;
+  payoutRefreshing.add(key);
+  pullPayouts(start, end)
+    .catch((err) => console.error(`payouts refresh (${key}) failed:`, err.message))
+    .finally(() => payoutRefreshing.delete(key));
+}
+// Live pull for the open-month warmer (server.js): skips the saved copy and
+// shares any pull already running for the same range.
+function pullPayoutsNow(start, end) {
+  const key = `${start}|${end}`;
+  if (payoutInFlight.has(key)) return payoutInFlight.get(key);
   const p = pullPayouts(start, end).finally(() => payoutInFlight.delete(key));
   payoutInFlight.set(key, p);
   return p;
+}
+async function loadPayouts(start, end) {
+  const key = `${start}|${end}`;
+  const saved = await readKv(PAYOUT_KV, key);
+  if (saved && saved.payload) {
+    if (saved.expiresAt > Date.now()) {
+      payoutCache.set(key, { at: Date.now(), ttl: saved.expiresAt - Date.now(), value: saved.payload });
+      if (payoutCache.size > 200) payoutCache.delete(payoutCache.keys().next().value);
+      return saved.payload;
+    }
+    refreshPayouts(start, end);
+    return saved.payload;
+  }
+  return pullPayouts(start, end);
 }
 const PAYMENT_FIELDS = ['date', 'payment_id', 'payment_settlement_amount_value', 'payment_amount_value', 'payment_paid_datetime', 'payment_status'];
 async function pullPayouts(start, end) {
@@ -1274,8 +1311,10 @@ async function pullPayouts(start, end) {
   const value = { start, end, ...byOrder, statement_net_sales: stNet, statements: stCount, statement_days_missing: st.missingDays, payout: payRes.error ? null : payout, payout_error: payRes.error || null, amount_before_reserve: payRes.error ? null : gross, payouts: count, first_paid: first, last_paid: last, source: 'TikTok Shop statements and payments (Windsor)' };
   // Anything incomplete is kept 5 minutes only, so the next view tries again.
   const partial = payRes.error || byOrder.net_sales_unchecked_statements > 0 || st.missingDays.some((d) => d < addDays(today, -1));
-  payoutCache.set(key, { at: Date.now(), ttl: partial ? 5 * 60000 : (settled ? 6 * 3600000 : 15 * 60000), value });
+  const ttl = partial ? 5 * 60000 : (settled ? 6 * 3600000 : 15 * 60000);
+  payoutCache.set(key, { at: Date.now(), ttl, value });
   if (payoutCache.size > 200) payoutCache.delete(payoutCache.keys().next().value);
+  writeKv(PAYOUT_KV, key, value, ttl);
   return value;
 }
 
@@ -1405,4 +1444,4 @@ async function fetchFundingRows(start, end) {
   return [...out.values()];
 }
 
-module.exports = { getSellerCenter, pullSellerCenter, fetchPayouts, fetchDiscountFunding, fetchFundingRows };
+module.exports = { getSellerCenter, pullSellerCenter, fetchPayouts, pullPayoutsNow, fetchDiscountFunding, fetchFundingRows };
