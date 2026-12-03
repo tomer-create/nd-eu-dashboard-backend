@@ -980,7 +980,7 @@ function monthDateRange(month, isCurrent) {
     // after local midnight on the 1st in Israel. The backend also clamps
     // `end` to tomorrow in each store's own time zone.
     const now = new Date();
-    end = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + 1));
+    end = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
     if (end <= start) end = new Date(start.getTime() + 86400000);
   } else {
     end = new Date(Date.UTC(2026, mi + 1, 1));
@@ -3561,6 +3561,47 @@ function ttChange(v, higherIsBetter) {
   const dir = (v === null || v === undefined) ? 'flat' : ((v >= 0) === higherIsBetter ? 'up' : 'down');
   return { str, dir };
 }
+// Profitability box (2026-11-30): TikTok Ads + TikTok Affiliate, combined.
+// renderChannels() computes each channel's profit (pfCalc) and stores the two
+// rows here; the box is painted from it whenever either section renders, and
+// only for the period the feed was made for.
+let ttProfitFeed = null;
+// $0 TikTok sample orders of the period on screen (2026-11-30): set by
+// renderTikTokShop from the gifting data. Their shipping is the Sample shipping
+// line in TikTok Shop, so Channels' TikTok Ads shipping leaves them out.
+let ttSampleOrdersFeed = null;
+function paintTtProfitBox() {
+  const box = document.getElementById('tt-profit-box');
+  if (!box) return;
+  const f = ttProfitFeed;
+  if (!f || f.view !== state.site + '|' + state.month || !f.ready) {
+    box.innerHTML = `<div class="tt-note"><span class="tt-loading" aria-hidden="true"></span>Loading TikTok Ads and Affiliate profit (Section 4 channel profit)…</div>`;
+    return;
+  }
+  const rows = [['TikTok Ads', f.ads], ['TikTok Affiliates', f.aff]].filter(([, p]) => p);
+  if (!rows.length) {
+    box.innerHTML = `<div class="tt-note">No channel profit for TikTok Ads or TikTok Affiliates in this period.</div>`;
+    return;
+  }
+  const costOf = (p) => (p.returns || 0) + (p.product || 0) + (p.ship || 0) + (p.spend || 0) + (p.agency || 0);
+  const tot = { R: 0, cost: 0, profit: 0, returns: 0, product: 0, ship: 0, spend: 0, agency: 0 };
+  rows.forEach(([, p]) => {
+    tot.R += p.R || 0; tot.profit += p.profit || 0;
+    ['returns', 'product', 'ship', 'spend', 'agency'].forEach((k) => { tot[k] += p[k] || 0; });
+  });
+  tot.cost = costOf(tot);
+  const line = (name, R, cost, profit) => `<tr><td>${name}</td><td>${fmtVal(R, 'currency-full')}</td><td>${fmtVal(cost, 'currency-full')}</td><td>${fmtVal(profit, 'currency-full')}</td><td>${R ? fmtVal(profit / R, 'percent') : '—'}</td></tr>`;
+  const body = rows.map(([name, p]) => line(name, p.R || 0, costOf(p), p.profit || 0)).join('');
+  box.innerHTML = `
+    <table class="dtable tt-rc-table tt-profit-table">
+      <thead><tr><th style="text-align:left">Source</th><th>Revenue</th><th>Costs</th><th>Profit</th><th>Margin</th></tr></thead>
+      <tbody>
+        ${body}
+        <tr class="total-row"><td>Combined</td><td>${fmtVal(tot.R, 'currency-full')}</td><td>${fmtVal(tot.cost, 'currency-full')}</td><td>${fmtVal(tot.profit, 'currency-full')}</td><td>${tot.R ? fmtVal(tot.profit / tot.R, 'percent') : '—'}</td></tr>
+      </tbody>
+    </table>
+    <div class="tt-note">Combined costs: refunds ${fmtVal(tot.returns, 'currency-full')} · product cost (20% of gross revenue) ${fmtVal(tot.product, 'currency-full')} · shipping &amp; fulfilment ${fmtVal(tot.ship, 'currency-full')} · ad spend ${fmtVal(tot.spend, 'currency-full')}${tot.agency ? ` + 9% PPC agency fee ${fmtVal(tot.agency, 'currency-full')}` : ''}. Same figures as the TikTok Ads and TikTok Affiliates rows in Section 4 (Channels), added together. Margin = profit ÷ revenue.</div>`;
+}
 // opts.dry (2026-10-21): work out the figures only and return the Affiliate
 // line's Avg order — used by Section 4's TikTok Affiliates row
 // (ttAffiliateAovFor), so both sections show the same number. Nothing on the
@@ -3613,6 +3654,14 @@ function renderTikTokShop(monthData, opts = {}) {
   const giftE = giftRange ? ttEnsureGifting(giftRange) : null;
   const giftOk = e => e && e.status === 'ok' && e.data && typeof e.data.cost === 'number' ? e.data : null;
   const giftCur = giftOk(giftE);
+  {
+    const view = state.site + '|' + state.month;
+    const prev = ttSampleOrdersFeed && ttSampleOrdersFeed.view === view ? ttSampleOrdersFeed.orders : undefined;
+    const orders = giftCur && typeof giftCur.orders === 'number' ? giftCur.orders : null;
+    ttSampleOrdersFeed = { view, orders };
+    // Channels' shipping depends on this; redraw it when the number changes.
+    if (state.site === 'com' && prev !== orders) renderChannels(getMonthData());
+  }
   const giftPending = !!giftE && giftE.status === 'loading';
   const sheetGift = (monthData.other_costs || []).find(o => o.label === 'TikTok Gifting');
   const giftFromSheet = !giftCur && !giftPending && !!sheetGift;
@@ -4521,6 +4570,8 @@ function renderTikTokShop(monthData, opts = {}) {
     <div class="tt-subhead">Revenue &amp; costs by source</div>
     ${shareBar}${splitStatus}
     ${comboTable}
+    <div class="tt-subhead">Profitability · TikTok Ads + Affiliate</div>
+    <div id="tt-profit-box"></div>
     <div class="tt-subhead">TikTok costs</div>
     ${costTable}
     <div class="tt-subhead">Top TikTok Shop products</div>
@@ -4532,6 +4583,7 @@ function renderTikTokShop(monthData, opts = {}) {
   if (apBtn) apBtn.addEventListener('click', () => { ttProductsOpen[apKey] = !apOpenR; renderTikTokShop(getMonthData()); });
   const apBtnB = el.querySelector('#tt-bundles-more');
   if (apBtnB) apBtnB.addEventListener('click', () => { ttProductsOpen[apKey + '|bundles'] = !apOpenB; renderTikTokShop(getMonthData()); });
+  paintTtProfitBox();
   if (typeof applyMobileTableLabels === 'function') applyMobileTableLabels(el);
 }
 
@@ -5580,6 +5632,8 @@ function renderChannels(monthData) {
     return { r: pfStoreRet.r, src: pfStoreRet.src + (v && v.orders ? ` — only ${v.orders} order${v.orders === 1 ? '' : 's'} from this channel` : '') };
   };
   const pfReady = !chgLoading && pfPerOrder !== null;
+  // $0 sample orders of this period (TikTok Shop's gifting data) — see ttSampleOrdersFeed.
+  const pfSampleOrders = state.site === 'com' && ttSampleOrdersFeed && ttSampleOrdersFeed.view === state.site + '|' + state.month && ttSampleOrdersFeed.orders ? ttSampleOrdersFeed.orders : 0;
   const pfCalc = (c, ch) => {
     if (!pfReady) return null;
     const R = c.revenue_actual || 0;
@@ -5589,17 +5643,24 @@ function renderChannels(monthData) {
     const product = R * PF_PRODUCT_COST;
     const estOrders = !(ch.aovOrders > 0);
     const orders = estOrders ? (pfAov ? R / pfAov : 0) : ch.aovOrders;
+    const shipOrders = state.site === 'com' && c.label === 'TikTok Ads' ? Math.max(0, orders - pfSampleOrders) : orders;
     const usShare = pfTikTokUs(c.label) ? 1 : pfUsSplit ? pfUsShare(pfChannelRf(c.label)) : null;
     const shipPerOrder = usShare === null ? pfShipPer : usShare * PF_TIKTOK_SHIP_US + (1 - usShare) * pfSwapPer;
-    const shipping = orders * shipPerOrder, fulfil = orders * pfFulfilPer;
+    const shipping = shipOrders * shipPerOrder, fulfil = orders * pfFulfilPer;
     const ship = shipping + fulfil;
     const spend = c.spend_actual || 0;
     const agency = state.site !== 'il' && PPC_FEE_CHANNELS.includes(c.label) ? spend * PPC_FEE_PCT : 0;
     const profit = net - product - ship - spend - agency;
     // gross = R so the totals / reconciliation below read the same field.
-    return { R, gross: R, returns, ret, net, product, orders, estOrders, usShare, ship, shipping, fulfil, spend, agency, profit, margin: R ? profit / R : null };
+    return { R, gross: R, returns, ret, net, product, orders, shipOrders, estOrders, usShare, ship, shipping, fulfil, spend, agency, profit, margin: R ? profit / R : null };
   };
   grouped.forEach(g => { g.chans.forEach((c, j) => { chsByKey[g.key][j].pf = pfCalc(c, chsByKey[g.key][j]); }); });
+  // TikTok Shop's Profitability box (2026-11-30, Tomer: combine TikTok Ads and
+  // TikTok Affiliate into one profitability box): the profit figures of these
+  // two rows in this table, for the period on screen.
+  const ttPfRow = (label) => grouped.flatMap(g => g.chans.map((c, j) => (c.label === label ? chsByKey[g.key][j].pf : null)));
+  ttProfitFeed = { view: state.site + '|' + state.month, ready: !!pfReady, ads: ttPfRow('TikTok Ads').find(Boolean) || null, aff: ttPfRow('TikTok Affiliates').find(Boolean) || null };
+  paintTtProfitBox();
   const pfSum = (list) => {
     const ps = list.filter(Boolean);
     if (!ps.length) return null;
@@ -5635,7 +5696,7 @@ function renderChannels(monthData) {
       line('', 'Returns &amp; refunds', pf.ret ? (pf.ret.own && !pf.estOrders ? `refunds on the ${fmtVal(Math.round(pf.orders), 'number')} ${c.label} orders in Triple Whale, applied to the revenue` : pf.ret.src) : 'No refund data for this period', pf.returns, '−'),
       line('', 'Product cost', `${fmtVal(PF_PRODUCT_COST, 'percent')} of gross revenue (before refunds)`, pf.product, '−'),
       pfTikTokUs(c.label)
-        ? line('', 'Shipping', `${fmtVal(Math.round(pf.orders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''} × ${fmtVal(PF_TIKTOK_SHIP_US, 'currency-cents')} per order. TikTok orders are US orders, so they use the US local shipping rate ($11, the sheet’s FedEx / UPS / USPS rate) — Swap shipping is only for orders outside the USA, so it is not included`, pf.shipping, '−')
+        ? line('', 'Shipping', `${fmtVal(Math.round(pf.shipOrders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''} × ${fmtVal(PF_TIKTOK_SHIP_US, 'currency-cents')} per order. TikTok orders are US orders, so they use the US local shipping rate ($11, the sheet’s FedEx / UPS / USPS rate) — Swap shipping is only for orders outside the USA, so it is not included.${pfSampleOrders && pf.shipOrders < pf.orders ? ` The ${fmtVal(Math.round(pf.orders - pf.shipOrders), 'number')} $0 sample orders in this channel are left out: they are shipped under TikTok Shop’s Sample shipping (one per creator × $11), so they are not counted twice.` : ''}`, pf.shipping, '−')
         : pf.usShare !== null && pf.usShare !== undefined
         ? line('', 'Shipping', `${fmtVal(Math.round(pf.orders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''}: ${fmtVal(Math.round(pf.orders * pf.usShare), 'number')} shipped in the USA × ${fmtVal(PF_TIKTOK_SHIP_US, 'currency-cents')} (US local rate) + ${fmtVal(Math.round(pf.orders * (1 - pf.usShare)), 'number')} shipped outside the USA × ${fmtVal(pfSwapPer, 'currency-cents')} (Swap rate = ${pfLinesText(pfSwapLines)} ÷ ${fmtVal(pfNonUsStore, 'number')} orders shipped outside the USA in the period). Split by the shipping country of this channel’s orders in Triple Whale`, pf.shipping, '−')
         : line('', 'Shipping', `${fmtVal(Math.round(pf.orders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''} × ${fmtVal(pfShipPer, 'currency-cents')} per order. Per order = carrier shipping in Other Costs (${pfLinesText(pfShipOnlyLines)} = ${fmtVal(pfShipOnly, 'currency-full')}) ÷ ${fmtVal(pfOrders, 'number')} orders in the period`, pf.shipping, '−'),
@@ -6045,14 +6106,14 @@ function yotpoDateRange(month) {
     const start = isoDate(new Date(Date.UTC(2026, MONTH_INDEX[ms[0]], 1)));
     if (isQuarterInProgress(month)) {
       const now = new Date();
-      return { start, end: isoDate(new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + 1))) };
+      return { start, end: isoDate(new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()))) };
     }
     return { start, end: isoDate(new Date(Date.UTC(2026, MONTH_INDEX[ms[2]] + 1, 1))) };
   }
   if (month === 'YTD') {
     const start = isoDate(new Date(Date.UTC(2026, 0, 1)));
     const now = new Date();
-    const end = isoDate(new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + 1)));
+    const end = isoDate(new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())));
     return { start, end };
   }
   const isCurrent = DATA.sites.com.months[month] ? DATA.sites.com.months[month].is_current : false;
