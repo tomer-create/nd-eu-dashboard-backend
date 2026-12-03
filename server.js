@@ -8,7 +8,8 @@ const { singleFlight } = require('./src/singleflight');
 const { fetchDiscountTags, classify: classifyDiscountTags, FALLBACK: DISCOUNT_TAGS_COPY } = require('./src/discount-tags');
 const { fetchCustomAdSpend, fetchRetention, fetchChannelPerformance, fetchChannelRefunds, fetchAttentiveSplit, attentiveRevenueKeys, ATTENTIVE_LABEL_KEYS, fetchCountryConversion } = require('./src/triplewhale');
 const { fetchTikTokShop, fetchGmvEstimate, fetchGifting, fetchOrderStatus, fetchAllProducts } = require('./src/tiktokshop');
-const { getSellerCenter, fetchPayouts, fetchDiscountFunding, fetchFundingRows } = require('./src/windsor-tiktok');
+const { getSellerCenter, fetchPayouts, pullPayoutsNow, fetchDiscountFunding, fetchFundingRows } = require('./src/windsor-tiktok');
+const { readKv, writeKv } = require('./src/kv-cache');
 const tiktokApi = require('./src/tiktok-api');
 const { fetchAttentiveCosts, fetchPnlSheetMonthActuals, fetchPnlSheetChannels, fetchPnlSheetOtherCosts, fetchPnlSheetTotalCost, fetchPnlSheetMarketingSpend, fetchPnlSheetShopPpc, fetchPnlSheetRtbHouseSpend, fetchPnlSheetGoals } = require('./src/googlesheets');
 const { VALID_SITES: YOTPO_VALID_SITES, ensureYotpoSchema, recordYotpoEvent, getYotpoSummary, getYotpoCustomerTierMap, getPool: getYotpoPool } = require('./src/yotpo');
@@ -253,8 +254,8 @@ async function buildDataResponse({ site, start, end, compare }) {
     err.status = 400;
     throw err;
   }
-  const storeTomorrow = plusOneDayISO(storeTodayISO(site));
-  if (end > storeTomorrow && start < storeTomorrow) end = storeTomorrow;
+  const storeToday = storeTodayISO(site);
+  if (end > storeToday && start < storeToday) end = storeToday;
 
   const wantYoy = compare.includes('yoy');
   const wantMom = compare.includes('mom');
@@ -1356,6 +1357,98 @@ app.get('/api/pnl-goals', async (req, res) => {
 // or Triple Whale has no row), plus collabs: { cur, yoy, prev } (Collabs
 // creator-code orders, added 2026-10-08). Cached like /api/us-states.
 const channelsChangeCache = new Map();
+const channelsChangeInFlight = new Map();
+const CHANNELS_KV = 'channels_change_v1';
+const channelsChangeTtlMs = (end) => (new Date(`${end}T00:00:00Z`).getTime() + 86400000 <= Date.now() ? 6 * 3600 : 15 * 60) * 1000;
+// Builds one channels-change payload (no caching here; see getChannelsChange).
+// `missing` = a comparison that was asked for failed, so it isn't kept.
+async function buildChannelsChange({ site, start, end, yoy_start, yoy_end, prev_start, prev_end }) {
+  // Started alongside the rest (used for the profitability columns below).
+  const refundsP = fetchChannelRefunds(site, start, end).catch(() => null);
+  const [cur, yoy, prev] = await Promise.all([
+    fetchChannelPerformance(site, start, end),
+    yoy_start ? fetchChannelPerformance(site, yoy_start, yoy_end) : Promise.resolve(null),
+    prev_start ? fetchChannelPerformance(site, prev_start, prev_end) : Promise.resolve(null),
+  ]);
+  if (!cur) { const e = new Error('Triple Whale returned no data (check TRIPLEWHALE_API_KEY / logs)'); e.status = 502; throw e; }
+  const pick = (list, label) => {
+    const r = list && list.find((x) => x.label === label);
+    return r && !r.no_data ? { spend: r.spend_actual || 0, revenue: r.revenue_actual || 0, orders: r.orders || 0 } : null;
+  };
+  const channels = {};
+  cur.forEach((c) => {
+    if (c.no_data) return;
+    channels[c.label] = { cur: pick(cur, c.label), yoy: yoy ? pick(yoy, c.label) : null, prev: prev ? pick(prev, c.label) : null, cv_source: c.cv_source };
+  });
+  // Collabs Affiliate comes from the P&L sheet (no order count there), so
+  // its Avg order uses the orders that used a Collabs creator code (see
+  // fetchCollabsCodeSales). Never fails the request: until the store's
+  // token carries read_discounts this is null and the cell shows "—".
+  const collabsFor = (s, e) => fetchCollabsCodeSales(site, s, e).catch((err) => {
+    console.error(`channels-change collabs (site=${site} ${s}..${e}) failed:`, err.message);
+    return null;
+  });
+  const [collabsCur, collabsYoy, collabsPrev] = await Promise.all([
+    collabsFor(start, end),
+    yoy_start ? collabsFor(yoy_start, yoy_end) : Promise.resolve(null),
+    prev_start ? collabsFor(prev_start, prev_end) : Promise.resolve(null),
+  ]);
+  const collabs = { cur: collabsCur, yoy: collabsYoy, prev: collabsPrev };
+  // Attentive's 4 channels (journeys / campaigns × SMS / Email) from Triple
+  // Whale's order UTM tags, for the Attentive rows' Avg order (2026-10-20 —
+  // see fetchAttentiveSplit). Current period only; null if it fails.
+  // Revenue YoY / MoM for the rows that take Triple Whale revenue: the same
+  // split for the comparison periods; revenue_keys = which rows those are.
+  const [attentive, attentiveYoy, attentivePrev] = await Promise.all([
+    getAttentiveSplitCached(site, start, end),
+    yoy_start ? getAttentiveSplitCached(site, yoy_start, yoy_end) : Promise.resolve(null),
+    prev_start ? getAttentiveSplitCached(site, prev_start, prev_end) : Promise.resolve(null),
+  ]);
+  // Copies — the split objects are shared through the in-memory cache.
+  const attSplit = (v) => v && { sms_journey: v.sms_journey, email_journey: v.email_journey, sms_campaign: v.sms_campaign, email_campaign: v.email_campaign, email_combined: v.email_combined };
+  const attentiveOut = attentive && { ...attSplit(attentive), revenue_keys: attentiveRevenueKeys(site, attentive), yoy: attSplit(attentiveYoy), prev: attSplit(attentivePrev) };
+  // Refunds by channel for the profitability columns (2026-11-16) — current
+  // period only; null when Triple Whale fails (the page then uses the
+  // store's return rate).
+  const refunds = await refundsP;
+  const payload = { site, start, end, has_yoy: !!yoy, has_prev: !!prev, channels, collabs, attentive: attentiveOut, refunds };
+  // A comparison that was asked for and failed isn't cached (2026-11-05).
+  const missing = (yoy_start && !yoy) || (prev_start && !prev);
+  return { payload, missing };
+}
+// A saved copy is served at once (2026-11-30, Tomer: shorter loading time);
+// past its expiry it is served and refreshed in the background. Memory first,
+// then Postgres (src/kv-cache.js), then a live build.
+function channelsChangeRefresh(key, params) {
+  if (channelsChangeInFlight.has(key)) return channelsChangeInFlight.get(key);
+  const p = buildChannelsChange(params).then(({ payload, missing }) => {
+    if (!missing) {
+      const ttl = channelsChangeTtlMs(params.end);
+      channelsChangeCache.set(key, { payload, expires: Date.now() + ttl });
+      if (channelsChangeCache.size > 500) channelsChangeCache.delete(channelsChangeCache.keys().next().value);
+      writeKv(CHANNELS_KV, key, payload, ttl);
+    }
+    return payload;
+  }).finally(() => channelsChangeInFlight.delete(key));
+  channelsChangeInFlight.set(key, p);
+  return p;
+}
+async function getChannelsChange(params) {
+  const { site, start, end, yoy_start, yoy_end, prev_start, prev_end } = params;
+  const key = [site, start, end, yoy_start, yoy_end, prev_start, prev_end].join('|');
+  const hit = channelsChangeCache.get(key);
+  if (hit && hit.expires > Date.now()) return hit.payload;
+  const saved = await readKv(CHANNELS_KV, key);
+  if (saved && saved.payload) {
+    if (saved.expiresAt > Date.now()) {
+      channelsChangeCache.set(key, { payload: saved.payload, expires: saved.expiresAt });
+      return saved.payload;
+    }
+    channelsChangeRefresh(key, params).catch((err) => console.error(`channels-change refresh (${site} ${start}) failed:`, err.message));
+    return saved.payload;
+  }
+  return channelsChangeRefresh(key, params);
+}
 app.get('/api/channels-change', async (req, res) => {
   const { site, start, end, yoy_start, yoy_end, prev_start, prev_end } = req.query;
   if (!['com', 'eu', 'il'].includes(site)) return res.status(400).json({ error: `Unknown or missing site "${site}"` });
@@ -1363,68 +1456,11 @@ app.get('/api/channels-change', async (req, res) => {
   if (!ok(start, end) || ((yoy_start || yoy_end) && !ok(yoy_start, yoy_end)) || ((prev_start || prev_end) && !ok(prev_start, prev_end))) {
     return res.status(400).json({ error: 'Invalid date range' });
   }
-  const key = [site, start, end, yoy_start, yoy_end, prev_start, prev_end].join('|');
-  const hit = channelsChangeCache.get(key);
-  if (hit && hit.expires > Date.now()) return res.json(hit.payload);
   try {
-    // Started alongside the rest (used for the profitability columns below).
-    const refundsP = fetchChannelRefunds(site, start, end).catch(() => null);
-    const [cur, yoy, prev] = await Promise.all([
-      fetchChannelPerformance(site, start, end),
-      yoy_start ? fetchChannelPerformance(site, yoy_start, yoy_end) : Promise.resolve(null),
-      prev_start ? fetchChannelPerformance(site, prev_start, prev_end) : Promise.resolve(null),
-    ]);
-    if (!cur) return res.status(502).json({ error: 'Triple Whale returned no data (check TRIPLEWHALE_API_KEY / logs)' });
-    const pick = (list, label) => {
-      const r = list && list.find((x) => x.label === label);
-      return r && !r.no_data ? { spend: r.spend_actual || 0, revenue: r.revenue_actual || 0, orders: r.orders || 0 } : null;
-    };
-    const channels = {};
-    cur.forEach((c) => {
-      if (c.no_data) return;
-      channels[c.label] = { cur: pick(cur, c.label), yoy: yoy ? pick(yoy, c.label) : null, prev: prev ? pick(prev, c.label) : null, cv_source: c.cv_source };
-    });
-    // Collabs Affiliate comes from the P&L sheet (no order count there), so
-    // its Avg order uses the orders that used a Collabs creator code (see
-    // fetchCollabsCodeSales). Never fails the request: until the store's
-    // token carries read_discounts this is null and the cell shows "—".
-    const collabsFor = (s, e) => fetchCollabsCodeSales(site, s, e).catch((err) => {
-      console.error(`channels-change collabs (site=${site} ${s}..${e}) failed:`, err.message);
-      return null;
-    });
-    const [collabsCur, collabsYoy, collabsPrev] = await Promise.all([
-      collabsFor(start, end),
-      yoy_start ? collabsFor(yoy_start, yoy_end) : Promise.resolve(null),
-      prev_start ? collabsFor(prev_start, prev_end) : Promise.resolve(null),
-    ]);
-    const collabs = { cur: collabsCur, yoy: collabsYoy, prev: collabsPrev };
-    // Attentive's 4 channels (journeys / campaigns × SMS / Email) from Triple
-    // Whale's order UTM tags, for the Attentive rows' Avg order (2026-10-20 —
-    // see fetchAttentiveSplit). Current period only; null if it fails.
-    // Revenue YoY / MoM for the rows that take Triple Whale revenue: the same
-    // split for the comparison periods; revenue_keys = which rows those are.
-    const [attentive, attentiveYoy, attentivePrev] = await Promise.all([
-      getAttentiveSplitCached(site, start, end),
-      yoy_start ? getAttentiveSplitCached(site, yoy_start, yoy_end) : Promise.resolve(null),
-      prev_start ? getAttentiveSplitCached(site, prev_start, prev_end) : Promise.resolve(null),
-    ]);
-    // Copies — the split objects are shared through the in-memory cache.
-    const attSplit = (v) => v && { sms_journey: v.sms_journey, email_journey: v.email_journey, sms_campaign: v.sms_campaign, email_campaign: v.email_campaign, email_combined: v.email_combined };
-    const attentiveOut = attentive && { ...attSplit(attentive), revenue_keys: attentiveRevenueKeys(site, attentive), yoy: attSplit(attentiveYoy), prev: attSplit(attentivePrev) };
-    // Refunds by channel for the profitability columns (2026-11-16) — current
-    // period only; null when Triple Whale fails (the page then uses the
-    // store's return rate).
-    const refunds = await refundsP;
-    const payload = { site, start, end, has_yoy: !!yoy, has_prev: !!prev, channels, collabs, attentive: attentiveOut, refunds };
-    const ended = new Date(`${end}T00:00:00Z`).getTime() + 86400000 <= Date.now();
-    // A comparison that was asked for and failed isn't cached (2026-11-05).
-    const missing = (yoy_start && !yoy) || (prev_start && !prev);
-    if (!missing) channelsChangeCache.set(key, { payload, expires: Date.now() + (ended ? 6 * 3600 : 15 * 60) * 1000 });
-    if (channelsChangeCache.size > 500) channelsChangeCache.delete(channelsChangeCache.keys().next().value);
-    res.json(payload);
+    res.json(await getChannelsChange({ site, start, end, yoy_start, yoy_end, prev_start, prev_end }));
   } catch (err) {
     console.error(`channels-change (site=${site}) failed:`, err.message);
-    res.status(502).json({ error: err.message });
+    res.status(err.status || 502).json({ error: err.message });
   }
 });
 
@@ -2632,10 +2668,11 @@ async function warmOpenMonthOnce(reason) {
   try {
     const { date } = jerusalemNow();
     const start = date.slice(0, 8) + '01';
-    // The page asks for end = tomorrow (by the viewer's own date). Jerusalem's
-    // tomorrow is what the team sees; a viewer in another time zone is served
-    // from the stored copy of the same site/start/compare (src/month-cache.js).
-    const end = addDaysISO(date, 1);
+    // The page asks for end = today (by the viewer's own date), so the open
+    // month runs through yesterday (2026-11-30, Tomer). Jerusalem's today is
+    // what the team sees; a viewer in another time zone is served from the
+    // stored copy of the same site/start/compare (src/month-cache.js).
+    const end = date;
     for (const site of VALID_SITES) {
       try {
         await getWithMonthCache(
@@ -2645,6 +2682,27 @@ async function warmOpenMonthOnce(reason) {
       } catch (err) {
         console.error(`open-month warmer (${reason}, site=${site} ${start}..${end}): ${err.message}`);
       }
+    }
+    // Channel changes and TikTok payouts for the same open month (2026-11-30,
+    // Tomer: shorter loading time). Same ranges the page asks for — this
+    // month, the same month last year, and the month before — pulled live and
+    // saved (memory + Postgres), so the page reads them at once.
+    const yoyR = shiftDateRange(start, end, { years: 1 });
+    const prevR = shiftDateRange(start, end, { months: 1 });
+    for (const site of VALID_SITES) {
+      try {
+        await channelsChangeRefresh(
+          [site, start, end, yoyR.start, yoyR.end, prevR.start, prevR.end].join('|'),
+          { site, start, end, yoy_start: yoyR.start, yoy_end: yoyR.end, prev_start: prevR.start, prev_end: prevR.end }
+        );
+      } catch (err) {
+        console.error(`open-month warmer (${reason}, channels-change site=${site}): ${err.message}`);
+      }
+    }
+    try {
+      await pullPayoutsNow(start, end);
+    } catch (err) {
+      console.error(`open-month warmer (${reason}, payouts): ${err.message}`);
     }
     console.log(`open-month warmer (${reason}): ${VALID_SITES.length} sites in ${Math.round((Date.now() - t0) / 1000)}s`);
   } finally {
