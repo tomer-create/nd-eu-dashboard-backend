@@ -335,6 +335,8 @@ const SPLIT_TAG_ITEM = {
 const isAttentiveCode = (code) => /^(ND)?[A-Za-z0-9]{6}$/.test(code) && /[a-z]/.test(code);
 // GWP items broken down by product in the split (2026-11-18).
 const GWP_ITEMS = new Set(['free_gift', 'makeup_bag', 'glow_gift', 'glam_gift']);
+// Product titles (upper case) that belong to the Glow tier gift (see the allocation loop).
+const GLOW_TIER_PRODUCTS = new Set(['MY DREAM LIP GLOSS']);
 function splitItemOf(a, isTikTok, owners, shopCur, ctx) {
   const title = String(a.title || '').trim();
   if (isTikTok) return /free\s*sample/i.test(title) ? 'tiktok_samples' : 'tiktok_seller';
@@ -503,6 +505,10 @@ function discountSplit(orders, owners, grossSales, discountTags, site) {
           item = 'sample:' + (String(e.node.title || '').trim() || 'Unnamed product');
           if (!itemAcc.has(item)) { bucketOf.set(item, 'samples'); itemAcc.set(item, { value: 0, orderValue: 0, orders: 0, discGross: 0 }); }
         }
+        // Products of the Glow tier gift (2026-11-30, Tomer: "put MY DREAM LIP
+        // GLOSS under sub category Glow tier gift"): their free-gift discount
+        // is filed under Glow tier gift, not Free gift.
+        if ((item === 'free_gift' || item === 'makeup_bag') && GLOW_TIER_PRODUCTS.has(String(e.node.title || '').trim().toUpperCase())) item = 'glow_gift';
         allocs.push([item, v, String(e.node.title || '').trim() || 'Unnamed product']);
       }
       const retail = Math.max(orig, retailUnit(e.node) * (Number(e.node.quantity) || 0));
@@ -986,7 +992,7 @@ function aggregate(orders, { tagLabels = DEFAULT_TAG_LABELS, discountTags = null
     // 23 (2026-11-19): Pinterest revenue on Triple Attribution Pixel CV.
     // 24 (2026-11-22): sheet tags match DISCOUNT-/OFFER- spellings; ND.IL /
     //   ND.EU sheet gift rows as their own GWP lines.
-    discounts_version: orders.length === 0 ? 27 : (sawDiscountApps ? (byApp && sawSourceName ? 27 : byApp ? 5 : 3) : 1),
+    discounts_version: orders.length === 0 ? 28 : (sawDiscountApps ? (byApp && sawSourceName ? 28 : byApp ? 5 : 3) : 1),
     discounts_by_app: byApp,
   };
 }
