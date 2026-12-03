@@ -4407,7 +4407,12 @@ function renderTikTokShop(monthData, opts = {}) {
     const partial = !!(tt.months_with_data && tt.months_total && tt.months_with_data < tt.months_total);
     if (!al) return { why: scPending ? 'Loading TikTok’s order data…' : (lowCoverageMsg || 'TikTok’s affiliate order data isn’t available for this period'), commission: commApi };
     const cy = chgFor(al, 'yoy'), cm = chgFor(al, 'mom');
-    return { aov: m && m.aov !== null ? m.aov : null, rev: m && m.aov !== null ? al.rev * al.nr : 0, orders: al.orders,
+    // Avg order = the Affiliate line's AOV in "Revenue & costs by source"
+    // (aovNet: on net orders, as the table shows it), 2026-11-30 — Tomer: "the
+    // AVG Order under TikTok Affiliates should be the same number as the AOV of
+    // the Affiliate in Revenue & costs by source".
+    const aovShown = al ? aovNet(al, 'cur') : null;
+    return { aov: aovShown, rev: m && m.aov !== null ? al.rev * al.nr : 0, orders: al.orders,
       gross: al.rev, yoy: cy.rev ?? null, mom: cm.rev ?? null, partial, api: !!(aff && aff.creator_src === 'api'), overlap: ovlShown || 0, commission: commApi };
   }
   const rcChip = (v, neutral) => { if (v === null || v === undefined) return '<span class="kpi-yoy flat">—</span>'; const c = ttChange(v, true); return `<span class="kpi-yoy ${neutral ? 'neutral' : c.dir}">${c.str}</span>`; };
