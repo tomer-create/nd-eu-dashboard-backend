@@ -3903,15 +3903,30 @@ function renderTikTokShop(monthData, opts = {}) {
     osCur && osY ? osRel(lostCur, lostOf(osY)) : null, osCur && osM ? osRel(lostCur, lostOf(osM)) : null, false,
     osCur ? `${fmtVal(osCur.cancelled, 'number')} cancelled · ${fmtVal(osCur.refunded, 'number')} refunded${ttOrdersShown ? ' · ' + fmtVal(lostCur / ttOrdersShown, 'percent') + ' of orders' : ''}` : osWhy,
     'Orders placed in the period that were cancelled after payment, plus orders (not cancelled) that got any refund so far. TikTok’s auto-cancels of unpaid orders aren’t orders, so they’re not counted.');
-  // AOV on Net Orders: the Net Sales tile ÷ the Net Orders tile; YoY / MoM on
-  // TikTok's net sales ÷ Triple Whale's net orders for both periods.
+  // AOV on Net Orders helpers, kept for the Revenue & costs table's AOV change
+  // (the AOV (Net Orders) tile was removed 2026-12-07).
   const netAovOf = (p, d) => p && d && d.net_orders > 0 && p.net_sales_orders > 0 && p.net_sales > 0 ? p.net_sales / d.net_orders : null;
-  const netAovCur = payCur && netOrdersShown ? payCur.net_sales / netOrdersShown : null;
   const netAovBase = netAovOf(payCur, osCur);
-  const netAovTile = tileV('AOV (Net Orders)', netAovCur === null ? ((osPending || (payE && payE.status === 'loading')) ? '…' : '—') : fmtVal(netAovCur, 'currency'),
-    netAovBase ? osRel(netAovBase, netAovOf(payY, osY)) : null, netAovBase ? osRel(netAovBase, netAovOf(payM, osM)) : null, true,
-    netAovCur !== null ? 'Net Sales ÷ Net Orders' : (osWhy || (payE && payE.status === 'loading' ? 'Loading TikTok net sales…' : 'Needs TikTok’s net sales')),
-    'Average order value on the orders that stayed: the Net Sales tile ÷ the Net Orders tile.');
+  // AOV (2026-12-07, Tomer): (TikTok Gross − ND discounts) ÷ number of orders.
+  // Gross = the Gross Sales tile; ND discounts = the Discounts Breakdown's
+  // TikTok seller + product price discounts (ND pays). TikTok's platform
+  // discounts aren't in it. YoY / MoM: each part's prior value from its own
+  // change (ND discounts follow TikTok's product discounts, as the costs did).
+  const ttNdPays = (() => {
+    const sp = monthData.discount_split;
+    const items = sp && Array.isArray(sp.buckets) ? sp.buckets.flatMap(b => b.items || []) : [];
+    const seller = items.find(i => i.key === 'tiktok_seller'), price = items.find(i => i.key === 'tiktok_price');
+    if (!seller && !price) return null;
+    return Math.abs(seller ? seller.discount_value || 0 : 0) + Math.abs(price ? price.discount_value || 0 : 0);
+  })();
+  const aovOfTT = (gross, nd, orders) => typeof gross === 'number' && typeof nd === 'number' && orders ? (gross - nd) / orders : null;
+  const priorOfTT = (v, ch) => typeof v === 'number' && typeof ch === 'number' && (1 + ch) !== 0 ? v / (1 + ch) : null;
+  const aovCurTT = aovOfTT(tt.gross_sales, ttNdPays, ttOrdersShown);
+  const aovPriorTT = (c) => c ? aovOfTT(priorOfTT(tt.gross_sales, c.gross_sales), priorOfTT(ttNdPays, c.product_discounts), priorOfTT(ttOrdersShown, c.orders)) : null;
+  const aovChgTT = (c) => { const p = aovPriorTT(c); return aovCurTT !== null && p ? (aovCurTT - p) / Math.abs(p) : null; };
+  const aovTile = tileV('AOV', aovCurTT === null ? '—' : fmtVal(aovCurTT, 'currency'), aovChgTT(tt.yoy), aovChgTT(tt.mom), true,
+    ttNdPays === null ? 'Needs the Discounts Breakdown for this period' : 'TikTok gross − ND discounts ÷ orders',
+    'AOV = (TikTok Gross Sales − the discounts ND pays: TikTok seller + product price discounts) ÷ the Orders tile.');
   const tileList = [
     // What GMV includes (2026-10-26, Tomer asked for it inside the tile).
     tileV('TikTok Shop GMV', gmvShown === null ? '—' : fmtVal(gmvShown, 'currency-full'), proxyChange('yoy'), proxyChange('mom'), true,
@@ -3936,13 +3951,7 @@ function renderTikTokShop(monthData, opts = {}) {
     // ratio with the prior period's TikTok net sales over Triple Whale's order
     // counts for both periods (one basis). While TikTok's net sales load or
     // if they fail, Triple Whale's net sales are used.
-    payCur
-      ? tileV('AOV', ttOrdersShown ? fmtVal(payCur.net_sales / ttOrdersShown, 'currency') : '—',
-          ttAovChange(payCur, payY, tt.orders, tt.yoy && tt.yoy.orders),
-          ttAovChange(payCur, payM, tt.orders, tt.mom && tt.mom.orders),
-          true, 'Net Sales ÷ Orders', 'Average order value: the Net Sales tile (TikTok Shop net sales by order date) ÷ the Orders tile.')
-      : tileV('AOV', fmtVal(aov, 'currency'), aovYoy, aovMom, true, 'Net sales ÷ orders' + (payE && payE.status === 'loading' ? ' · loading TikTok net sales…' : ''), 'Average order value: net sales ÷ orders (Triple Whale’s net sales until TikTok’s load).'),
-    netAovTile,
+    aovTile,
     scUnits !== null
       ? tile('Units Sold', scUnits, 'number', 'units', true, gmvInfo.src)
       : tile('Units Sold', tt.units, 'number', 'units', true, gmvInfo.tiktok ? 'TikTok order data' : ''),
@@ -4209,8 +4218,6 @@ function renderTikTokShop(monthData, opts = {}) {
   })();
   // 2026-11-23 (Tomer: "yes"): ND pays the TikTok product price discounts
   // too (listing price below the Shopify price), so they're part of this cost.
-  const priceDisc = ttDiscItems.price ? Math.abs(ttDiscItems.price.discount_value || 0) : 0;
-  const sellerDisc = ttDiscItems.split ? Math.abs(ttDiscItems.seller.discount_value || 0) + priceDisc : null;
   const platformDisc = ttDiscItems.split ? Math.abs(ttDiscItems.platform.discount_value || 0) : null;
   const costRows = [
     { label: 'TikTok Ads spend', v: tt.ads_spend, yoy: tt.yoy ? tt.yoy.ads_spend : null, mom: tt.mom ? tt.mom.ads_spend : null, py: null, pm: null },
@@ -4220,7 +4227,6 @@ function renderTikTokShop(monthData, opts = {}) {
       sub: giftClosed !== null ? 'P&L sheet (closed month)' : giftCur ? (giftCur.cost_pct === 1 ? `Retail price of the ${fmtVal(giftCur.units || 0, 'number')} products in ${fmtVal(giftCur.orders, 'number')} $0 TikTok orders${giftCur.units_no_price ? ` · ${fmtVal(giftCur.units_no_price, 'number')} without a price` : ''}` : giftCur.cost_pct ? `${Math.round(giftCur.cost_pct * 100)}% of the ${fmtVal(giftCur.retail_value || 0, 'currency-full')} price of the ${fmtVal(giftCur.units || 0, 'number')} products in ${fmtVal(giftCur.orders, 'number')} $0 TikTok orders${giftCur.units_no_price ? ` · ${fmtVal(giftCur.units_no_price, 'number')} without a price` : ''}` : `product cost of ${fmtVal(giftCur.orders, 'number')} $0 TikTok orders`) : giftFromSheet ? 'P&L sheet — $0-order figure unavailable' : '' },
     { label: 'Sample shipping cost', v: sampleShip, py: shipY, pm: shipM, sub: giftCur ? `${fmtVal(giftCur.orders,'number')} creators = ${fmtVal(giftCur.orders,'number')} $0 TikTok orders × $${SHIP_PER}` : '' },
     { label: 'TikTok Shop transaction fee', v: txCur ? txCur.v : null, py: txY ? txY.v : null, pm: txM ? txM.v : null, sub: txCur ? txCur.sub : '' },
-    { label: 'TikTok seller discounts (ND pays)', v: sellerDisc, yoy: tt.yoy ? tt.yoy.product_discounts : null, mom: tt.mom ? tt.mom.product_discounts : null, py: null, pm: null, sub: (ttDiscItems.seller && ttDiscItems.seller.source === 'seller_center_no_cancelled' ? 'TikTok Seller Center seller discount (cancelled orders left out)' : 'Discounts Breakdown') + (priceDisc ? ` + ${fmtVal(priceDisc, 'currency-full')} product price discounts` : '') },
   ];
   const pctCh = (cur, prev) => (cur === null || cur === undefined || prev === null || prev === undefined || !prev) ? null : (cur - prev) / Math.abs(prev);
   costRows.forEach(r => {
@@ -4248,8 +4254,6 @@ function renderTikTokShop(monthData, opts = {}) {
     : (r.label === 'Sample shipping cost' || r.label === 'Samples (TikTok Gifting)') && giftFailMsg ? `<tr class="no-data-row"><td>${r.label}</td><td colspan="4">${giftFailMsg}</td></tr>`
     : r.label === 'TikTok Shop transaction fee' && scPending
     ? `<tr class="no-data-row"><td>${r.label}</td><td colspan="4"><span class="tt-loading" aria-hidden="true"></span>Loading sample data from TikTok Shop…</td></tr>`
-    : r.label === 'TikTok seller discounts (ND pays)'
-    ? `<tr class="no-data-row"><td>${r.label}</td><td colspan="4">${!monthData.discount_split ? 'The Discounts Breakdown for this period isn’t loaded yet — click Sync' : ttDiscItems.seller ? 'TikTok’s seller / platform split of the TikTok discounts isn’t available yet' + (ttDiscItems.funding && ttDiscItems.funding.source === 'pending' ? ' — click Sync in a minute' : '') : 'No TikTok discounts in the Discounts Breakdown for this period'}</td></tr>`
     : `<tr class="no-data-row"><td>${r.label}</td><td colspan="4">No data for this period</td></tr>`;
   const costTable = `
     <table class="dtable">
@@ -4261,7 +4265,7 @@ function renderTikTokShop(monthData, opts = {}) {
         <tr class="total-row"><td>Total TikTok costs</td><td>${fmtVal(totalCost,'currency-full')}</td><td>${gmvShown ? fmtVal(totalCost/gmvShown,'percent') : '—'}</td><td>${cCell(totalYoy)}</td><td>${cCell(totalMom)}</td></tr>
       </tbody>
     </table>
-    <div class="tt-note">“% of GMV” is on TikTok Shop GMV (the tile above). Product cost (COGS ${fmtVal(tt.cogs,'currency-full')}) isn't included. Sources: TikTok Ads spend — Triple Whale; Affiliate commission — TikTok Affiliate Center's Est. commission (the estimated creator commission + shop-ads commission on the period's affiliate orders, GMT-8 days, from TikTok's Affiliate API), YoY / ${mLabel} on the same figure; the P&amp;L sheet is only used when TikTok's figure isn't available; Samples (TikTok Gifting) — product cost of everything inside the $0 orders from the TikTok sales channel (the creator samples): each product's retail price × quantity, added up (2026-11-04: at retail, no longer 20% of it); YoY / ${mLabel} on the same formula; TikTok Shop transaction fee — TikTok's referral fee (its commission on each sale), plus any transaction fee / platform commission and the refund administration fee, from TikTok's settlement statements, by statement date; Sample shipping — one shipment per $0 order from the TikTok sales channel (the same orders as Samples / TikTok Gifting) × $11; TikTok seller discounts — the Discounts Breakdown’s “TikTok seller discounts (ND pays)” line for the same period, YoY / ${mLabel} following TikTok’s product discounts in Triple Whale${platformDisc !== null ? `; the ${fmtVal(platformDisc, 'currency-full')} of TikTok platform discounts (TikTok pays) aren’t a cost to ND, so they’re not included` : ''}.</div>`;
+    <div class="tt-note">“% of GMV” is on TikTok Shop GMV (the tile above). Product cost (COGS ${fmtVal(tt.cogs,'currency-full')}) isn't included. Sources: TikTok Ads spend — Triple Whale; Affiliate commission — TikTok Affiliate Center's Est. commission (the estimated creator commission + shop-ads commission on the period's affiliate orders, GMT-8 days, from TikTok's Affiliate API), YoY / ${mLabel} on the same figure; the P&amp;L sheet is only used when TikTok's figure isn't available; Samples (TikTok Gifting) — product cost of everything inside the $0 orders from the TikTok sales channel (the creator samples): each product's retail price × quantity, added up (2026-11-04: at retail, no longer 20% of it); YoY / ${mLabel} on the same formula; TikTok Shop transaction fee — TikTok's referral fee (its commission on each sale), plus any transaction fee / platform commission and the refund administration fee, from TikTok's settlement statements, by statement date; Sample shipping — one shipment per $0 order from the TikTok sales channel (the same orders as Samples / TikTok Gifting) × $11${platformDisc !== null ? `. The ${fmtVal(platformDisc, 'currency-full')} of TikTok platform discounts (TikTok pays) aren’t a cost to ND, so they’re not included` : ''}.</div>`;
 
   // Revenue & costs by source (2026-10-20, Tomer: "add Revenue by source and
   // TikTok costs on the same chart, when the cost of the affiliate should be
@@ -4584,7 +4588,7 @@ function renderTikTokShop(monthData, opts = {}) {
   const apBtnB = el.querySelector('#tt-bundles-more');
   if (apBtnB) apBtnB.addEventListener('click', () => { ttProductsOpen[apKey + '|bundles'] = !apOpenB; renderTikTokShop(getMonthData()); });
   {
-    const parts = [commission, samples, txCur ? txCur.v : null, sellerDisc];
+    const parts = [commission, samples, txCur ? txCur.v : null];
     const cost = parts.every((v) => typeof v === 'number') ? parts.reduce((t, v) => t + v, 0) : null;
     ttAffCostFeed = { view: state.site + '|' + state.month, cost };
   }
