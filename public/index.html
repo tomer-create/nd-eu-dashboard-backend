@@ -3249,19 +3249,11 @@ function renderKPIs(monthData) {
   // 2026-11-18 (Tomer): "from the goal tracker remove the COGS" (the figure
   // is still used by Other Costs and channel profitability).
   inHeadline.add('COGS');
-  // Discounts / % Discount Ratio = the Discounts Breakdown's Total (2026-11-18,
-  // see discountView): without TikTok platform discounts and free shipping,
-  // TikTok creator samples at TikTok costs' figure. YoY / MoM stay Shopify's
-  // changes. Periods stored before the breakdown keep Shopify's figure.
-  const dView = discountView(monthData);
-  const grossK = monthData.kpis.find(k => k.label === 'Gross Sales');
-  const grossAct = grossK && !grossK.no_data && typeof grossK.actual === 'number' ? grossK.actual : null;
-  const kpisShown = monthData.kpis.map(k => {
-    if (!dView || k.no_data) return k;
-    if (k.label === 'Discounts') return Object.assign({}, k, { actual: dView.total, pct_of_goal: k.goal ? dView.total / k.goal : null, _fromBreakdown: true });
-    if (k.label === '% Discount Ratio' && grossAct) { const r = dView.total / grossAct; return Object.assign({}, k, { actual: r, pct_of_goal: k.goal ? r / k.goal : null, _fromBreakdown: true }); }
-    return k;
-  });
+  // Discounts / % Discount Ratio = Shopify's figures (Key Metrics), the same
+  // as Shopify's Discounts report (Goal Tracker only, 2026-11-30, Tomer: "for
+  // now only for Goal Tracker section"). The Discounts Breakdown keeps its own
+  // Total (discountView).
+  const kpisShown = monthData.kpis;
   const custGross = monthData.customer_gross || null;
   kpisShown.filter(k => !inHeadline.has(k.label)).forEach(k => {
     const tile = document.createElement('div');
@@ -3570,37 +3562,43 @@ let ttProfitFeed = null;
 // renderTikTokShop from the gifting data. Their shipping is the Sample shipping
 // line in TikTok Shop, so Channels' TikTok Ads shipping leaves them out.
 let ttSampleOrdersFeed = null;
+// TikTok Affiliates cost for the box (2026-12-03, Tomer): affiliate commission
+// + samples (TikTok Gifting) + TikTok Shop transaction fee + seller discounts
+// (ND pays) — the same lines as the TikTok costs table. Set by renderTikTokShop.
+let ttAffCostFeed = null;
 function paintTtProfitBox() {
   const box = document.getElementById('tt-profit-box');
   if (!box) return;
   const f = ttProfitFeed;
-  if (!f || f.view !== state.site + '|' + state.month || !f.ready) {
-    box.innerHTML = `<div class="tt-note"><span class="tt-loading" aria-hidden="true"></span>Loading TikTok Ads and Affiliate profit (Section 4 channel profit)…</div>`;
-    return;
-  }
-  const rows = [['TikTok Ads', f.ads], ['TikTok Affiliates', f.aff]].filter(([, p]) => p);
-  if (!rows.length) {
-    box.innerHTML = `<div class="tt-note">No channel profit for TikTok Ads or TikTok Affiliates in this period.</div>`;
+  const view = state.site + '|' + state.month;
+  const a = ttAffCostFeed && ttAffCostFeed.view === view ? ttAffCostFeed : null;
+  if (!f || f.view !== view || !f.ready || !a) {
+    box.innerHTML = `<div class="tt-note"><span class="tt-loading" aria-hidden="true"></span>Loading TikTok Ads and Affiliate profit…</div>`;
     return;
   }
   const costOf = (p) => (p.returns || 0) + (p.product || 0) + (p.ship || 0) + (p.spend || 0) + (p.agency || 0);
-  const tot = { R: 0, cost: 0, profit: 0, returns: 0, product: 0, ship: 0, spend: 0, agency: 0 };
-  rows.forEach(([, p]) => {
-    tot.R += p.R || 0; tot.profit += p.profit || 0;
-    ['returns', 'product', 'ship', 'spend', 'agency'].forEach((k) => { tot[k] += p[k] || 0; });
-  });
-  tot.cost = costOf(tot);
-  const line = (name, R, cost, profit) => `<tr><td>${name}</td><td>${fmtVal(R, 'currency-full')}</td><td>${fmtVal(cost, 'currency-full')}</td><td>${fmtVal(profit, 'currency-full')}</td><td>${R ? fmtVal(profit / R, 'percent') : '—'}</td></tr>`;
-  const body = rows.map(([name, p]) => line(name, p.R || 0, costOf(p), p.profit || 0)).join('');
+  const rows = [];
+  if (f.ads) rows.push({ name: 'TikTok Ads', R: f.ads.R || 0, cost: costOf(f.ads) });
+  if (f.aff) rows.push({ name: 'TikTok Affiliates', R: f.aff.R || 0, cost: a.cost });
+  if (!rows.length) {
+    box.innerHTML = `<div class="tt-note">No channel revenue for TikTok Ads or TikTok Affiliates in this period.</div>`;
+    return;
+  }
+  rows.forEach((r) => { r.profit = r.cost === null ? null : r.R - r.cost; });
+  const sumOrNull = (k) => rows.some((r) => r[k] === null) ? null : rows.reduce((t, r) => t + r[k], 0);
+  const tot = { R: rows.reduce((t, r) => t + r.R, 0), cost: sumOrNull('cost'), profit: sumOrNull('profit') };
+  const money = (v) => v === null ? '—' : fmtVal(v, 'currency-full');
+  const marg = (pr, R) => pr === null || !R ? '—' : fmtVal(pr / R, 'percent');
+  const body = rows.map((r) => `<tr><td>${r.name}</td><td>${money(r.R)}</td><td>${money(r.cost)}</td><td>${money(r.profit)}</td><td>${marg(r.profit, r.R)}</td></tr>`).join('');
   box.innerHTML = `
     <table class="dtable tt-rc-table tt-profit-table">
       <thead><tr><th style="text-align:left">Source</th><th>Revenue</th><th>Costs</th><th>Profit</th><th>Margin</th></tr></thead>
       <tbody>
         ${body}
-        <tr class="total-row"><td>Combined</td><td>${fmtVal(tot.R, 'currency-full')}</td><td>${fmtVal(tot.cost, 'currency-full')}</td><td>${fmtVal(tot.profit, 'currency-full')}</td><td>${tot.R ? fmtVal(tot.profit / tot.R, 'percent') : '—'}</td></tr>
+        <tr class="total-row"><td>Combined</td><td>${money(tot.R)}</td><td>${money(tot.cost)}</td><td>${money(tot.profit)}</td><td>${marg(tot.profit, tot.R)}</td></tr>
       </tbody>
     </table>
-    <div class="tt-note">Combined costs: refunds ${fmtVal(tot.returns, 'currency-full')} · product cost (20% of gross revenue) ${fmtVal(tot.product, 'currency-full')} · shipping &amp; fulfilment ${fmtVal(tot.ship, 'currency-full')} · ad spend ${fmtVal(tot.spend, 'currency-full')}${tot.agency ? ` + 9% PPC agency fee ${fmtVal(tot.agency, 'currency-full')}` : ''}. Same figures as the TikTok Ads and TikTok Affiliates rows in Section 4 (Channels), added together. Margin = profit ÷ revenue.</div>`;
+    <div class="tt-note">TikTok Ads costs: refunds, product cost (20% of gross revenue), shipping &amp; fulfilment, ad spend and the 9% PPC agency fee (the Section 4 channel figures).${a.cost === null ? ' TikTok Affiliates costs aren’t fully loaded yet.' : ' TikTok Affiliates costs: affiliate commission + samples (TikTok Gifting) + TikTok Shop transaction fee + seller discounts (ND pays), the same lines as the TikTok costs table.'} Margin = profit ÷ revenue.</div>`;
 }
 // opts.dry (2026-10-21): work out the figures only and return the Affiliate
 // line's Avg order — used by Section 4's TikTok Affiliates row
@@ -4583,6 +4581,11 @@ function renderTikTokShop(monthData, opts = {}) {
   if (apBtn) apBtn.addEventListener('click', () => { ttProductsOpen[apKey] = !apOpenR; renderTikTokShop(getMonthData()); });
   const apBtnB = el.querySelector('#tt-bundles-more');
   if (apBtnB) apBtnB.addEventListener('click', () => { ttProductsOpen[apKey + '|bundles'] = !apOpenB; renderTikTokShop(getMonthData()); });
+  {
+    const parts = [commission, samples, txCur ? txCur.v : null, sellerDisc];
+    const cost = parts.every((v) => typeof v === 'number') ? parts.reduce((t, v) => t + v, 0) : null;
+    ttAffCostFeed = { view: state.site + '|' + state.month, cost };
+  }
   paintTtProfitBox();
   if (typeof applyMobileTableLabels === 'function') applyMobileTableLabels(el);
 }
@@ -7808,7 +7811,8 @@ function discountView(md) {
   }
   // Free shipping — hidden.
   const fs = take('free_shipping');
-  if (fs) { sub(fs.b, fs.it); sub(total, fs.it); }
+  let fsValue = 0;
+  if (fs) { sub(fs.b, fs.it); sub(total, fs.it); fsValue = num(fs.it.discount_value); }
   // Tier gifts → Gifts: GWP to customers.
   const gwp = buckets.find(b => b.key === 'gwp');
   if (gwp) {
@@ -7840,6 +7844,19 @@ function discountView(md) {
     }
   }
   total.discount_value = buckets.reduce((s, b) => s + num(b.discount_value), 0);
+  // 2026-11-30 (Tomer: all numbers equal Shopify's): the buckets are scaled so
+  // the Total equals Shopify's Discounts (Key Metrics), less the TikTok platform
+  // discounts and free shipping, which sit outside the Total. Shares follow
+  // Triple Whale's / the order data's mix. Periods without Key Metrics keep it.
+  const shopifyTotal = typeof md.discounts_total_abs === 'number' ? md.discounts_total_abs - (platform ? num(platform.discount_value) : 0) - fsValue : null;
+  if (shopifyTotal !== null && total.discount_value > 0) {
+    const f = shopifyTotal / total.discount_value;
+    buckets.forEach(b => {
+      b.discount_value = num(b.discount_value) * f;
+      b.items.forEach(i => { i.discount_value = num(i.discount_value) * f; (i.products || []).forEach(p => { p.discount_value = num(p.discount_value) * f; }); });
+    });
+    total.discount_value = shopifyTotal;
+  }
   return { sp: { ...sp0, buckets, total }, platform, creator, total: total.discount_value };
 }
 function renderDiscountSplit(monthData) {
