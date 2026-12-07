@@ -410,6 +410,9 @@ function discountSplit(orders, owners, grossSales, discountTags, site) {
   const itemAcc = new Map(); // item -> { value, orderValue, orders, discGross }
   // GWP items by product (2026-11-18), see the allocation loop.
   const giftProducts = new Map(), giftUnitsSeen = new Set();
+  // Units of each sample product (2026-11-30, Tomer: samples on the Discounts
+  // Breakdown = units × $5): one count per line per order.
+  const sampleUnitsSeen = new Set();
   const bucketAcc = new Map(SPLIT_BUCKETS.map((b) => [b.key, { value: 0, orderValue: 0, orders: 0, discGross: 0 }]));
   const bucketOf = new Map();
   SPLIT_BUCKETS.forEach((b) => b.items.forEach(([k]) => { bucketOf.set(k, b.key); itemAcc.set(k, { value: 0, orderValue: 0, orders: 0, discGross: 0 }); }));
@@ -525,6 +528,10 @@ function discountSplit(orders, owners, grossSales, discountTags, site) {
         // gift" should contain the 3 free gifts that been given from the
         // order details"): each GWP item also keeps the products it was
         // taken off — value at retail, units, orders.
+        if (item.startsWith('sample:')) {
+          const sk = item + '|' + li + '|' + (order.id || order.name);
+          if (!sampleUnitsSeen.has(sk)) { sampleUnitsSeen.add(sk); const sa = itemAcc.get(item); sa.units = (sa.units || 0) + (Number(e.node.quantity) || 0); }
+        }
         if (GWP_ITEMS.has(item) || item.startsWith('gift:')) {
           const m = giftProducts.get(item) || new Map(); giftProducts.set(item, m);
           const g = m.get(title) || { v: 0, ov: 0, units: 0, orders: new Set() };
@@ -572,6 +579,7 @@ function discountSplit(orders, owners, grossSales, discountTags, site) {
           ? [...itemAcc.keys()].filter((k) => k.startsWith('sample:')).sort((x, y) => itemAcc.get(y).value - itemAcc.get(x).value).map((k) => [k, k.slice(7)])
           : b.key === 'gwp' ? giftKeys.map((k) => [k, giftLabel.get(k)]).concat(b.items)
           : b.items).map(([k, label]) => ({ key: k, label, discount_value: itemAcc.get(k).value, order_value: itemAcc.get(k).orderValue, orders: itemAcc.get(k).orders, discounted_gross: itemAcc.get(k).discGross, orders_gross: itemAcc.get(k).ordersGross || 0,
+        ...(k.startsWith('sample:') ? { units: itemAcc.get(k).units || 0 } : {}),
         ...(giftProducts.has(k) ? { products: [...giftProducts.get(k).entries()].sort((x, y) => y[1].v - x[1].v).map(([title, g]) => ({ label: title, discount_value: g.v, order_value: g.ov, units: g.units, orders: g.orders.size })) } : {}) })),
     })),
   };
