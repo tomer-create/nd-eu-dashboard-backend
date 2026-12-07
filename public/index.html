@@ -153,7 +153,8 @@
   .c4-tchip .lbl { font-size:9.5px; font-weight:650; color:var(--text-muted); letter-spacing:.02em; }
   .kpi-yoy.c4-pace { text-decoration:underline dotted; text-underline-offset:2px; cursor:help; }
   .c4-tiles { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:10px; margin-bottom:16px; }
-  @media (max-width: 1000px) { .c4-tiles { grid-template-columns:repeat(2, minmax(0,1fr)); } }
+  .c4-tiles-5 { grid-template-columns:repeat(5, minmax(0,1fr)); }
+  @media (max-width: 1000px) { .c4-tiles { grid-template-columns:repeat(2, minmax(0,1fr)); } .c4-tiles-5 { grid-template-columns:repeat(2, minmax(0,1fr)); } }
   .c4-tile .kpi-value { overflow-wrap:anywhere; }
   .c4-tile-sub { margin-top:8px; line-height:1.4; }
   .c4-table-wrap { overflow-x:auto; }
@@ -271,7 +272,7 @@
   @media (prefers-reduced-motion: reduce) { .c4-notes summary::before { transition:none; } }
   body.mobile-mode .c4-head { flex-direction:column; align-items:stretch; }
   body.mobile-mode .c4-cmp { justify-content:space-between; }
-  body.mobile-mode .c4-tiles { grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; }
+  body.mobile-mode .c4-tiles, body.mobile-mode .c4-tiles-5 { grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; }
   body.mobile-mode .c4-tile .kpi-value { font-size:16px; }
   body.mobile-mode .c4-table-wrap { overflow:visible; }
   body.mobile-mode .c4-src { display:inline; margin:0 0 0 6px; }
@@ -4460,7 +4461,8 @@ function renderTikTokShop(monthData, opts = {}) {
     // the Affiliate in Revenue & costs by source".
     const aovShown = al ? aovNet(al, 'cur') : null;
     return { aov: aovShown, rev: m && m.aov !== null ? al.rev * al.nr : 0, orders: al.orders,
-      gross: al.rev, yoy: cy.rev ?? null, mom: cm.rev ?? null, partial, api: !!(aff && aff.creator_src === 'api'), overlap: ovlShown || 0, commission: commApi };
+      gross: al.rev, yoy: cy.rev ?? null, mom: cm.rev ?? null, partial, api: !!(aff && aff.creator_src === 'api'), overlap: ovlShown || 0, commission: commApi,
+      tiktok_orders: aff && aff.creator_src === 'api' && typeof aff.creator_orders === 'number' ? aff.creator_orders : null };
   }
   const rcChip = (v, neutral) => { if (v === null || v === undefined) return '<span class="kpi-yoy flat">—</span>'; const c = ttChange(v, true); return `<span class="kpi-yoy ${neutral ? 'neutral' : c.dir}">${c.str}</span>`; };
   const rcChg = (line, key) => { const y = chgFor(line, 'yoy')[key], m = chgFor(line, 'mom')[key]; return `<div class="tt-rc-chg"><span class="lbl">YoY</span>${rcChip(y, key === 'cost')}<span class="lbl">${mLabel}</span>${rcChip(m, key === 'cost')}</div>`; };
@@ -5231,7 +5233,7 @@ function c4TikTokAffiliatesLive(md) {
   // (2026-10-29, Tomer). Only when the TikTok Ads row is there too.
   const hasAds = md.channels.some(x => x.label === 'TikTok Ads' && !x.no_data);
   const overlap = hasAds && f.overlap > 0.5 ? f.overlap : 0;
-  return Object.assign({}, md, { channels, c4_tt_overlap: overlap });
+  return Object.assign({}, md, { channels, c4_tt_overlap: overlap, c4_tt_aff: typeof f.tiktok_orders === 'number' ? { orders: f.tiktok_orders, aov: f.aov } : undefined });
 }
 // TikTok Affiliates Avg order for Section 4 (2026-10-21): the TikTok Shop
 // section's Affiliate line for ND.COM in the period on screen (All Sites:
@@ -5548,6 +5550,16 @@ function renderChannels(monthData) {
   // Each group's per-channel changes / order counts, computed once.
   const chsByKey = {};
   grouped.forEach(g => { chsByKey[g.key] = g.chans.map(rowChanges); });
+  // TikTok Affiliates' orders: TikTok's own affiliate order count (2026-11-30,
+  // Tomer: pull from TikTok directly). Its Avg order stays the Affiliate line's
+  // AOV; the group's revenue ÷ orders uses the same figure.
+  const ttAff = monthData.c4_tt_aff;
+  if (ttAff && ttAff.orders > 0) grouped.forEach(g => g.chans.forEach((c, j) => {
+    if (c.label !== 'TikTok Affiliates') return;
+    const ch = chsByKey[g.key][j];
+    ch.aovOrders = ttAff.orders;
+    if (typeof ttAff.aov === 'number') { ch.aov = ttAff.aov; ch.aovRev = ttAff.aov * ttAff.orders; }
+  }));
   // ---- Profitability by channel (2026-11-16, Tomer: "add new matrix
   // profitability ... all the orders that came from Meta channel after all
   // the costs like product cost, shipping cost, ad specific cost"). He chose:
@@ -5646,7 +5658,9 @@ function renderChannels(monthData) {
     const product = R * PF_PRODUCT_COST;
     const estOrders = !(ch.aovOrders > 0);
     const orders = estOrders ? (pfAov ? R / pfAov : 0) : ch.aovOrders;
-    const shipOrders = state.site === 'com' && c.label === 'TikTok Ads' ? Math.max(0, orders - pfSampleOrders) : orders;
+    // 2026-11-30 (Tomer: shipping on the full number of orders without the $0
+    // ones): TikTok Ads ships the orders with a revenue above zero (Pixel Orders).
+    const shipOrders = state.site === 'com' && c.label === 'TikTok Ads' && c.orders_with_amount > 0 ? c.orders_with_amount : orders;
     const usShare = pfTikTokUs(c.label) ? 1 : pfUsSplit ? pfUsShare(pfChannelRf(c.label)) : null;
     const shipPerOrder = usShare === null ? pfShipPer : usShare * PF_TIKTOK_SHIP_US + (1 - usShare) * pfSwapPer;
     const shipping = shipOrders * shipPerOrder, fulfil = orders * pfFulfilPer;
@@ -5699,7 +5713,7 @@ function renderChannels(monthData) {
       line('', 'Returns &amp; refunds', pf.ret ? (pf.ret.own && !pf.estOrders ? `refunds on the ${fmtVal(Math.round(pf.orders), 'number')} ${c.label} orders in Triple Whale, applied to the revenue` : pf.ret.src) : 'No refund data for this period', pf.returns, '−'),
       line('', 'Product cost', `${fmtVal(PF_PRODUCT_COST, 'percent')} of gross revenue (before refunds)`, pf.product, '−'),
       pfTikTokUs(c.label)
-        ? line('', 'Shipping', `${fmtVal(Math.round(pf.shipOrders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''} × ${fmtVal(PF_TIKTOK_SHIP_US, 'currency-cents')} per order. TikTok orders are US orders, so they use the US local shipping rate ($11, the sheet’s FedEx / UPS / USPS rate) — Swap shipping is only for orders outside the USA, so it is not included.${pfSampleOrders && pf.shipOrders < pf.orders ? ` The ${fmtVal(Math.round(pf.orders - pf.shipOrders), 'number')} $0 sample orders in this channel are left out: they are shipped under TikTok Shop’s Sample shipping (one per creator × $11), so they are not counted twice.` : ''}`, pf.shipping, '−')
+        ? line('', 'Shipping', `${fmtVal(Math.round(pf.shipOrders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''} × ${fmtVal(PF_TIKTOK_SHIP_US, 'currency-cents')} per order. TikTok orders are US orders, so they use the US local shipping rate ($11, the sheet’s FedEx / UPS / USPS rate) — Swap shipping is only for orders outside the USA, so it is not included.${pf.shipOrders < pf.orders ? ` The ${fmtVal(Math.round(pf.orders - pf.shipOrders), 'number')} orders with no revenue ($0) are left out: they are shipped under TikTok Shop’s Sample shipping (one per creator × $11), so they are not counted twice.` : ''}`, pf.shipping, '−')
         : pf.usShare !== null && pf.usShare !== undefined
         ? line('', 'Shipping', `${fmtVal(Math.round(pf.orders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''}: ${fmtVal(Math.round(pf.orders * pf.usShare), 'number')} shipped in the USA × ${fmtVal(PF_TIKTOK_SHIP_US, 'currency-cents')} (US local rate) + ${fmtVal(Math.round(pf.orders * (1 - pf.usShare)), 'number')} shipped outside the USA × ${fmtVal(pfSwapPer, 'currency-cents')} (Swap rate = ${pfLinesText(pfSwapLines)} ÷ ${fmtVal(pfNonUsStore, 'number')} orders shipped outside the USA in the period). Split by the shipping country of this channel’s orders in Triple Whale`, pf.shipping, '−')
         : line('', 'Shipping', `${fmtVal(Math.round(pf.orders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''} × ${fmtVal(pfShipPer, 'currency-cents')} per order. Per order = carrier shipping in Other Costs (${pfLinesText(pfShipOnlyLines)} = ${fmtVal(pfShipOnly, 'currency-full')}) ÷ ${fmtVal(pfOrders, 'number')} orders in the period`, pf.shipping, '−'),
@@ -5742,14 +5756,19 @@ function renderChannels(monthData) {
       `<div class="pbar-pct c4-tile-sub">${orgPf ? `${pfMargin(orgPf.margin)} margin · <button type="button" class="c4-pf-link" data-c4pf="${orgPfId}" aria-expanded="${orgPfOpen}" aria-controls="c4pf-${orgPfId}">${orgPfOpen ? 'Hide costs' : 'Show costs'}</button>` : (chgLoading ? 'Loading…' : `<span title="${pfWhyBlank}">Not available yet</span>`)}</div>`);
     const orgPfPanel = orgPf ? `<div class="c4-pf-panel" id="c4pf-${orgPfId}"${orgPfOpen ? '' : ' hidden'}>${c4PfDetail(orgPf, g.chans[0])}</div>` : '';
     const orgWhy = 'Triple Whale’s organic channels (Organic & Social + Direct): their revenue ÷ their orders — the same method as the other channels’ Avg order';
+    const gOrdRows = chs.map(ch => c4OrdersOf(ch)).filter(Boolean);
+    const gOrd = gOrdRows.reduce((t, o) => t + o.n, 0);
+    const gOrdEst = gOrdRows.filter(o => o.est).length;
+    const gOrdSub = chgLoading ? 'Loading…' : (gOrdRows.length ? (gOrdEst ? `${gOrdEst} of ${chs.length} channel${chs.length === 1 ? '' : 's'} estimated (≈)` : 'Attributed orders of the channels in this group') : 'No order counts for the channels in this group');
     const gTiles = oneLine ? `<div class="c4-tiles c4-gtiles">
       ${tile('Revenue', fmtVal(rv, 'currency-full'), oneChip(gch, 'revenue', 'revenue'), pctTile(rv, rvG, 'revenue'))}
       ${tile('Avg order value', chgLoading ? '…' : (orgAov !== null ? fmtVal(orgAov, 'currency-full') : '—'), null, `<div class="pbar-pct c4-tile-sub" title="${orgWhy}">${chgLoading ? 'Loading…' : (orgAov !== null ? `Triple Whale organic &amp; direct: ${fmtVal(orgTw.orders, 'number')} orders` : 'No organic order count from Triple Whale')}</div>`)}
       ${orgPfTile}
-    </div>${orgPfPanel}` : `<div class="c4-tiles c4-gtiles">
+    </div>${orgPfPanel}` : `<div class="c4-tiles c4-gtiles c4-tiles-5">
       ${tile('Spend', fmtVal(sp, 'currency-full'), oneChip(gch, 'spend', 'spend'), pctTile(sp, spG, 'spend'))}
       ${tile('Revenue', fmtVal(rv, 'currency-full'), oneChip(gch, 'revenue', 'revenue'), pctTile(rv, rvG, 'revenue'))}
       ${tile('Overall ROAS', gRoas !== null ? fmtVal(gRoas, 'ratio') : '—', oneChip(gch, 'roas', 'roas'), roasTile(gRoas, gRoasGoal))}
+      ${tile('Orders', chgLoading ? '…' : (gOrdRows.length ? fmtVal(gOrd, 'number') : '—'), null, `<div class="pbar-pct c4-tile-sub">${gOrdSub}</div>`)}
       ${tile('Avg order value', gch.loading ? '…' : (gch.aov !== null ? fmtVal(gch.aov, 'currency-full') : '—'), null, `<div class="pbar-pct c4-tile-sub">${gch.loading ? 'Loading…' : (gch.aov !== null ? `${aovWhy} (${fmtVal(aOrd, 'number')} orders)` : 'No order counts for the channels in this group')}</div>`)}
     </div>`;
     const gTotal = `<tr class="c4-gtotal">
@@ -7781,6 +7800,7 @@ const splitOpen = {};
 // Discount Ratio boxes show the same Total ("the Total line should be equal
 // to the total discounts data"; Tomer chose to change Key Metrics too).
 // monthData itself isn't changed (the TikTok section reads the raw split).
+const SAMPLE_UNIT_COST = 5;
 function discountView(md) {
   const sp0 = md && md.discount_split;
   if (!sp0 || !Array.isArray(sp0.buckets)) return null;
@@ -7809,6 +7829,27 @@ function discountView(md) {
     sub(p.b, P, o); sub(total, P, o);
     platform = { ...P, label: 'TikTok platform discounts (TikTok pays)' };
   }
+  // 2026-11-30 (Tomer): remove the Influencer & campaign codes line, and the
+  // cancelled TikTok orders; all TikTok discounts that ND pays are one line.
+  const cd = take('codes');
+  if (cd) { sub(cd.b, cd.it, { orders: num(cd.it.orders), og: num(cd.it.orders_gross) }); sub(total, cd.it, { orders: num(cd.it.orders), og: num(cd.it.orders_gross) }); }
+  const cc = take('tiktok_cancelled');
+  if (cc) { sub(cc.b, cc.it, { orders: num(cc.it.orders), og: num(cc.it.orders_gross) }); sub(total, cc.it, { orders: num(cc.it.orders), og: num(cc.it.orders_gross) }); }
+  const tks = take('tiktok_seller'), tkp = take('tiktok_price');
+  if (tks) {
+    const home = tks.b;
+    const merged = { ...tks.it, key: 'tiktok_nd', label: 'TikTok discounts (ND pays)' };
+    if (tkp) {
+      merged.discount_value = num(tks.it.discount_value) + num(tkp.it.discount_value);
+      merged.discounted_gross = num(tks.it.discounted_gross) + num(tkp.it.discounted_gross);
+      merged.orders_gross = num(tks.it.orders_gross) + num(tkp.it.orders_gross);
+      merged.orders = num(tks.it.orders) + num(tkp.it.orders);
+      merged.products = [...(tks.it.products || []), ...(tkp.it.products || [])];
+    }
+    home.items.push(merged);
+  } else if (tkp) {
+    tkp.b.items.push({ ...tkp.it, key: 'tiktok_nd', label: 'TikTok discounts (ND pays)' });
+  }
   // Free shipping — hidden.
   const fs = take('free_shipping');
   let fsValue = 0;
@@ -7836,32 +7877,25 @@ function discountView(md) {
     const tb = buckets.find(b => b.key === 'tiktok_creators');
     const ti = tb && tb.items.find(i => i.key === 'tiktok_samples');
     creator = { pending: !!ge && ge.status === 'loading', cost: g ? g.cost : null, retail: ti ? num(ti.discount_value) : null };
-    if (g && ti) {
-      const delta = g.cost - num(ti.discount_value);
-      ti.discount_value = g.cost; ti.retail_value = creator.retail;
-      tb.discount_value = num(tb.discount_value) + delta;
-      total.discount_value = num(total.discount_value) + delta;
-    }
+    // 2026-11-30 (Tomer): the TikTok creators gifts line is the retail price of
+    // the products, not TikTok's cost figure, so no swap here.
   }
+  // 2026-11-30 (Tomer: samples are calculated by the cost, units × $5).
+  buckets.forEach(b => b.items.forEach(i => { if (i.key && i.key.startsWith('sample:') && typeof i.units === 'number') i.discount_value = i.units * SAMPLE_UNIT_COST; }));
+  const sb = buckets.find(b => b.key === 'samples');
+  if (sb) sb.discount_value = sb.items.reduce((s, i) => s + num(i.discount_value), 0);
   total.discount_value = buckets.reduce((s, b) => s + num(b.discount_value), 0);
-  // 2026-11-30 (Tomer: all numbers equal Shopify's): the buckets are scaled so
-  // the Total equals Shopify's Discounts (Key Metrics), less the TikTok platform
-  // discounts and free shipping, which sit outside the Total. Shares follow
-  // Triple Whale's / the order data's mix. Periods without Key Metrics keep it.
+  // 2026-11-30 (Tomer: every line keeps its real value): no scaling. The
+  // Total is Shopify's Discounts (Key Metrics) less the TikTok platform
+  // discounts and free shipping; the difference to the lines above is the
+  // "Reconciliation to Shopify" line.
   const shopifyTotal = typeof md.discounts_total_abs === 'number' ? md.discounts_total_abs - (platform ? num(platform.discount_value) : 0) - fsValue : null;
-  if (shopifyTotal !== null && total.discount_value > 0) {
-    const f = shopifyTotal / total.discount_value;
-    // The discounted gross is scaled by the same factor, so each Discount Ratio
-    // (discount ÷ discounted gross) stays what it was.
-    const sc = x => { if (typeof x.discounted_gross === 'number') x.discounted_gross *= f; };
-    buckets.forEach(b => {
-      b.discount_value = num(b.discount_value) * f; sc(b);
-      b.items.forEach(i => { i.discount_value = num(i.discount_value) * f; sc(i); (i.products || []).forEach(p => { p.discount_value = num(p.discount_value) * f; }); });
-    });
-    sc(total);
+  let reconciliation = null;
+  if (shopifyTotal !== null) {
+    reconciliation = shopifyTotal - total.discount_value;
     total.discount_value = shopifyTotal;
   }
-  return { sp: { ...sp0, buckets, total }, platform, creator, total: total.discount_value };
+  return { sp: { ...sp0, buckets, total }, platform, creator, total: total.discount_value, reconciliation };
 }
 function renderDiscountSplit(monthData) {
   const view = discountView(monthData);
@@ -7878,13 +7912,14 @@ function renderDiscountSplit(monthData) {
   const n = v => (v || 0).toLocaleString('en-US');
   // Discount Ratio (2026-11-04, Tomer): discount ÷ the gross of the items it
   // was taken off (Pro Artist → 30%, samples and gifts → 100%).
-  const ratio = x => typeof x.discounted_gross === 'number' && x.discounted_gross > 0 ? pct((x.discount_value || 0) / x.discounted_gross) : '—';
+  // 2026-11-30 (Tomer): Discount Ratio = Discount $ ÷ the row's Gross Sales.
+  const ratio = x => typeof x.orders_gross === 'number' && x.orders_gross > 0 ? pct((x.discount_value || 0) / x.orders_gross) : '—';
   // Gross Sales column (2026-11-04): the gross sales of the whole orders that
   // got a discount from the bucket / item. Months stored before it show "—".
   const gs = x => x.key !== 'tiktok_gap' && x.key !== 'tiktok_price' && x.key !== 'tiktok_cancelled' && typeof x.orders_gross === 'number' ? fmtVal(x.orders_gross, 'currency-full') : '—';
-  const itemNote = i => i.key === 'tiktok_samples' && typeof i.retail_value === 'number'
-    ? ` <span style="color:var(--text-muted);font-size:10px">(product cost, as in TikTok costs · retail ${fmtVal(i.retail_value, 'currency-full')})</span>`
-    : (i.key === 'tiktok_samples' && creator && creator.pending ? ' <span style="color:var(--text-muted);font-size:10px">(retail — loading TikTok costs’ figure…)</span>'
+  const itemNote = i => i.key === 'tiktok_samples'
+    ? ' <span style="color:var(--text-muted);font-size:10px">(retail price of the products)</span>'
+    : (i.key === 'tiktok_samples_unused' && creator && creator.pending ? ''
     // 2026-11-22 (Tomer chose "option 2"): the seller line is TikTok's own
     // seller figure; what Shopify has beyond TikTok's seller + platform
     // figures is this line, so the Total still equals Shopify's discounts.
@@ -7907,6 +7942,7 @@ function renderDiscountSplit(monthData) {
       <td style="font-size:11px;color:var(--text-muted)">${ofGross(p.discount_value)}</td>
     </tr>`).join('');
   let body = '';
+  const recon = view.reconciliation;
   sp.buckets.forEach(b => {
     const open = !!splitOpen[b.key];
     const items = b.items.filter(i => Math.abs(i.discount_value || 0) >= 0.005);
@@ -7928,6 +7964,17 @@ function renderDiscountSplit(monthData) {
       <td>${ofGross(i.discount_value)}</td>
     </tr>` + giftRows(b, i, open)).join('');
   });
+  if (typeof recon === 'number') {
+    body += `<tr class="disc-group disc-recon">
+      <td><strong>Reconciliation to Shopify</strong><div style="font-size:10px;color:var(--text-muted);font-weight:500">Shopify’s Discounts (Key Metrics) less the lines above — each line keeps its own value</div></td>
+      <td>—</td>
+      <td><strong>${fmtVal(recon, 'currency-full')}</strong></td>
+      <td>—</td>
+      <td>${tot ? pct(recon / tot) : '—'}</td>
+      <td>—</td>
+      <td>${ofGross(recon)}</td>
+    </tr>`;
+  }
   const totalRow = `<tr class="total-row">
       <td>Total<div style="font-size:10px;color:var(--text-muted);font-weight:500">= Discounts in Key Metrics · each order once</div></td>
       <td>${gs(sp.total)}</td>
