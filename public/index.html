@@ -7851,10 +7851,14 @@ function discountView(md) {
   const shopifyTotal = typeof md.discounts_total_abs === 'number' ? md.discounts_total_abs - (platform ? num(platform.discount_value) : 0) - fsValue : null;
   if (shopifyTotal !== null && total.discount_value > 0) {
     const f = shopifyTotal / total.discount_value;
+    // The discounted gross is scaled by the same factor, so each Discount Ratio
+    // (discount ÷ discounted gross) stays what it was.
+    const sc = x => { if (typeof x.discounted_gross === 'number') x.discounted_gross *= f; };
     buckets.forEach(b => {
-      b.discount_value = num(b.discount_value) * f;
-      b.items.forEach(i => { i.discount_value = num(i.discount_value) * f; (i.products || []).forEach(p => { p.discount_value = num(p.discount_value) * f; }); });
+      b.discount_value = num(b.discount_value) * f; sc(b);
+      b.items.forEach(i => { i.discount_value = num(i.discount_value) * f; sc(i); (i.products || []).forEach(p => { p.discount_value = num(p.discount_value) * f; }); });
     });
+    sc(total);
     total.discount_value = shopifyTotal;
   }
   return { sp: { ...sp0, buckets, total }, platform, creator, total: total.discount_value };
