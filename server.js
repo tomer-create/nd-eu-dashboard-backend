@@ -18,6 +18,7 @@ const { importYotpoHistory } = require('./src/yotpo-import');
 const { ensureMonthCacheSchema, getWithMonthCache } = require('./src/month-cache');
 const { getTierRevenue: getYotpoTierRevenue, prewarm: prewarmYotpoTierRevenue } = require('./src/yotpo-tier-revenue');
 const multer = require('multer');
+const { BoundedMap } = require('./src/bounded-map');
 const yotpoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 
 const app = express();
@@ -976,7 +977,7 @@ function applySalesReversals(aggResult, reversals) {
 // Triple Whale can split get its revenue (revenue_source 'triple_whale',
 // revenue_sheet keeps the sheet's figure); spend and goals stay on the sheet.
 // The split is one small SQL query per site and period, cached in memory.
-const attentiveSplitCache = new Map();
+const attentiveSplitCache = new BoundedMap(40);
 function getAttentiveSplitCached(site, start, end) {
   const key = [site, start, end].join('|');
   const hit = attentiveSplitCache.get(key);
@@ -1356,7 +1357,7 @@ app.get('/api/pnl-goals', async (req, res) => {
 // prev } } } with { spend, revenue, orders } each (null if not requested
 // or Triple Whale has no row), plus collabs: { cur, yoy, prev } (Collabs
 // creator-code orders, added 2026-10-08). Cached like /api/us-states.
-const channelsChangeCache = new Map();
+const channelsChangeCache = new BoundedMap(40);
 const channelsChangeInFlight = new Map();
 const CHANNELS_KV = 'channels_change_v1';
 const channelsChangeTtlMs = (end) => (new Date(`${end}T00:00:00Z`).getTime() + 86400000 <= Date.now() ? 6 * 3600 : 15 * 60) * 1000;
@@ -1471,7 +1472,7 @@ app.get('/api/channels-change', async (req, res) => {
 // periods (a longer list there, so a product outside last year's top 15 still
 // matches) and the store's gross sales for % of total. Cached like
 // /api/us-states.
-const topProductsCache = new Map();
+const topProductsCache = new BoundedMap(40);
 app.get('/api/top-products', async (req, res) => {
   const { site, start, end, yoy_start, yoy_end, prev_start, prev_end } = req.query;
   if (!['com', 'eu', 'il'].includes(site)) return res.status(400).json({ error: `Unknown or missing site "${site}"` });
@@ -1524,7 +1525,7 @@ app.get('/api/top-products', async (req, res) => {
 // sales, bundle discount, net sales, units, and gross sales in the comparison
 // periods; per bundle (tag): the same totals. Cached like /api/top-products.
 const BUNDLE_LINE_RE = /^\s*-?\s*\d+(\.\d+)?\s*%\s*(off)?\s*$|bundle|\bsets?\b/i;
-const bundleProductsCache = new Map();
+const bundleProductsCache = new BoundedMap(40);
 app.get('/api/bundle-products', async (req, res) => {
   const { site, start, end, yoy_start, yoy_end, prev_start, prev_end } = req.query;
   if (!['com', 'eu', 'il'].includes(site)) return res.status(400).json({ error: `Unknown or missing site "${site}"` });
@@ -1596,7 +1597,7 @@ app.get('/api/bundle-products', async (req, res) => {
 // dashboard can match any row by title. Returns { products: { title:
 // [current, yoy, prev] } } — null where that comparison wasn't requested.
 // Cached like /api/us-states.
-const returnsChangeCache = new Map();
+const returnsChangeCache = new BoundedMap(40);
 // 2026-10-22: also returns `top` — the period's top 15 products by return
 // value from the same Shopify pull (gross sales, return value, units
 // returned, return ratio for the period and Jan 1 → period end), plus
@@ -1612,7 +1613,7 @@ const returnsChangeCache = new Map();
 // same figures for the YTD range (Return Ratio YTD) and the YoY / prior
 // period values. Each range is read month by month; a closed month is kept
 // 12 h, the month in progress 15 min.
-const refundSliceCache = new Map(); // site|start|end -> { at, ttl, promise }
+const refundSliceCache = new BoundedMap(40); // site|start|end -> { at, ttl, promise }
 function refundSplitSlice(site, start, end) {
   const key = [site, start, end].join('|');
   const hit = refundSliceCache.get(key);
@@ -1650,7 +1651,7 @@ async function refundSplitRange(site, start, end) {
   }));
   return out;
 }
-const refundSplitCache = new Map();
+const refundSplitCache = new BoundedMap(40);
 app.get('/api/refund-split', async (req, res) => {
   const { site, start, end, yoy_start, yoy_end, prev_start, prev_end, ytd_start, ytd_end } = req.query;
   if (!['com', 'eu', 'il'].includes(site)) return res.status(400).json({ error: `Unknown or missing site "${site}"` });
@@ -1701,7 +1702,7 @@ app.get('/api/refund-split', async (req, res) => {
 // GET /api/product-images?site=com — { images: { product title: small image
 // URL } } for the product tables (UI pass 4, 2026-11-15). Cached 12 h; a
 // failed pull is retried on the next request.
-const productImagesCache = new Map(); // site -> { at, payload }
+const productImagesCache = new BoundedMap(40); // site -> { at, payload }
 app.get('/api/product-images', async (req, res) => {
   const { site } = req.query;
   if (!['com', 'eu', 'il'].includes(site)) return res.status(400).json({ error: `Unknown or missing site "${site}"` });
@@ -1723,7 +1724,7 @@ app.get('/api/product-images', async (req, res) => {
 // sales, net sales and orders per day / month for the trend charts under the
 // Goal Tracker (UI pass 2, 2026-11-12). Cached 6 h for an ended range, 15 min
 // otherwise.
-const salesTrendCache = new Map();
+const salesTrendCache = new BoundedMap(40);
 app.get('/api/sales-trend', async (req, res) => {
   const { site, start, end } = req.query;
   const grain = req.query.grain === 'month' ? 'month' : 'day';
@@ -1750,7 +1751,7 @@ app.get('/api/sales-trend', async (req, res) => {
 // before the period who bought again in it. All Sites adds the three stores'
 // customers up (a customer of two stores counts in each). Cached 12 h for an
 // ended range, 30 min otherwise.
-const retentionCache = new Map();
+const retentionCache = new BoundedMap(40);
 const retentionPending = new Map();
 app.get('/api/retention', async (req, res) => {
   const { site, start, end } = req.query;
@@ -1783,7 +1784,7 @@ app.get('/api/retention', async (req, res) => {
 // GET /api/country-sessions?site=eu&start=&end= — sessions and completed
 // checkouts by visitor country, for Sales by Country's Conversion Rate
 // (2026-11-11). Cached 6 h for an ended range, 15 min otherwise.
-const countrySessionsCache = new Map();
+const countrySessionsCache = new BoundedMap(40);
 app.get('/api/country-sessions', async (req, res) => {
   const { site, start, end } = req.query;
   if (!['com', 'eu', 'il'].includes(site)) return res.status(400).json({ error: `Unknown or missing site "${site}"` });
@@ -1860,7 +1861,7 @@ app.get('/api/returns-change', async (req, res) => {
 // comparison ranges it already uses elsewhere (same dates last year; prior
 // month / prior quarter). All dates YYYY-MM-DD, end exclusive. Cached in
 // memory: 6 h for ranges that have ended, 15 min for one still in progress.
-const usStatesCache = new Map();
+const usStatesCache = new BoundedMap(40);
 const US_STATES_DATE = /^\d{4}-\d{2}-\d{2}$/;
 app.get('/api/us-states', async (req, res) => {
   const { site, start, end, yoy_start, yoy_end, prev_start, prev_end } = req.query;
