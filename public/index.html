@@ -3563,6 +3563,12 @@ let ttProfitFeed = null;
 // renderTikTokShop from the gifting data. Their shipping is the Sample shipping
 // line in TikTok Shop, so Channels' TikTok Ads shipping leaves them out.
 let ttSampleOrdersFeed = null;
+// TikTok Shop transaction fee (per the period's settlement) and the TikTok Ads /
+// TikTok Affiliates order counts as the channel table shows them (scaled to
+// Shopify's total). Set by renderTikTokShop and renderChannels.
+let ttTxFeeFeed = null;
+let ttMktOrders = null;
+const ttMktOrdersOf = (k, fb) => { const m = ttMktOrders; return m && m.view === state.site + '|' + state.month && typeof m[k] === 'number' ? m[k] : fb; };
 // TikTok Affiliates cost for the box (2026-12-03, Tomer): affiliate commission
 // + samples (TikTok Gifting) + TikTok Shop transaction fee + seller discounts
 // (ND pays) — the same lines as the TikTok costs table. Set by renderTikTokShop.
@@ -4306,10 +4312,10 @@ function renderTikTokShop(monthData, opts = {}) {
   };
   const srcLinesFor = (x) => {
     // x: { gmv, adsCV, adsSpend, adsOrders, orders, aff, affNet, organic, affOrdersNet, affCost, affCostSub }
-    const lines = [{ name: 'TikTok Ads', color: C1, rev: x.adsCV, cost: x.adsSpend, orders: x.adsOrders, costSub: 'ads spend', ordersWhy: 'TikTok Ads order count not loaded yet — click Sync' }];
+    const lines = [{ name: 'TikTok Ads', color: C1, rev: x.adsCV, cost: x.adsSpend, orders: ttMktOrdersOf('ads', x.adsOrders), costSub: 'ads spend', ordersWhy: 'TikTok Ads order count not loaded yet — click Sync' }];
     if (x.aff) {
       const aov = nonAffAovOf(x.aff, x.gmv);
-      lines.push({ name: 'Affiliate', color: C2, rev: x.affNet, cost: x.affCost, orders: x.affOrdersNet, costSub: x.affCostSub });
+      lines.push({ name: 'Affiliate', color: C2, rev: x.affNet, cost: x.affCost, orders: ttMktOrdersOf('aff', x.affOrdersNet), costSub: x.affCostSub });
       // 2026-10-29 (Tomer): the "Counted by both" row is hidden — still taken into account in Organic.
       if (false && x.overlap > 0.5) lines.push({ name: 'Counted by both', overlapLine: true, color: 'var(--text-muted)', rev: -x.overlap, cost: null, orders: null, costSub: '', ordersWhy: 'Already in TikTok Ads and Affiliate' });
       lines.push({ name: 'Organic', color: C3, rev: x.organic, cost: null, orders: aov && x.organic ? x.organic / aov : null, ordersEst: true, costSub: 'no direct cost', ordersWhy: 'TikTok’s order data isn’t loaded for this period' });
@@ -4600,6 +4606,12 @@ function renderTikTokShop(monthData, opts = {}) {
     // 2026-12-08 (Tomer): TikTok's ad platform fees (smart promotion + GMV Max) are TikTok Ads' own charges.
     const adFeeLines = (() => { const d = scOk(sc), f = d && d.fees; if (!f || !Array.isArray(f.lines) || !f.statements) return null; return f.lines.filter(l => ['smart_promotion_fee', 'gmv_max_ad_fee'].includes(l.key)).reduce((t, l) => t + (l.amount || 0), 0); })();
     ttAffCostFeed = { view: state.site + '|' + state.month, cost, txFee: txCur ? txCur.v : null, adFee: adFeeLines };
+    // The channel table's profit takes the same transaction fee (renderChannels).
+    const txView = state.site + '|' + state.month;
+    const txPrev = ttTxFeeFeed && ttTxFeeFeed.view === txView ? ttTxFeeFeed.v : undefined;
+    const txNow = txCur ? txCur.v : null;
+    ttTxFeeFeed = { view: txView, v: txNow };
+    if (!opts.dry && state.site === 'com' && txPrev !== txNow) renderChannels(getMonthData());
   }
   paintTtProfitBox();
   if (typeof applyMobileTableLabels === 'function') applyMobileTableLabels(el);
@@ -5711,9 +5723,11 @@ function renderChannels(monthData) {
     const ship = shipping + fulfil;
     const spend = c.spend_actual || 0;
     const agency = state.site !== 'il' && PPC_FEE_CHANNELS.includes(c.label) ? spend * PPC_FEE_PCT : 0;
-    const profit = net - product - ship - spend - agency;
+    // TikTok Shop transaction fee, on each TikTok channel (as in the profitability box).
+    const txFee = (c.label === 'TikTok Ads' || c.label === 'TikTok Affiliates') && ttTxFeeFeed && ttTxFeeFeed.view === state.site + '|' + state.month && typeof ttTxFeeFeed.v === 'number' ? ttTxFeeFeed.v : 0;
+    const profit = net - product - ship - spend - agency - txFee;
     // gross = R so the totals / reconciliation below read the same field.
-    return { R, gross: R, returns, ret, net, product, orders, shipOrders, estOrders, usShare, ship, shipping, fulfil, spend, agency, profit, margin: R ? profit / R : null };
+    return { R, gross: R, returns, ret, net, product, orders, shipOrders, estOrders, usShare, ship, shipping, fulfil, spend, agency, txFee, profit, margin: R ? profit / R : null };
   };
   // Estimated orders before scaling (revenue ÷ the store's AOV), so the scaled
   // counts can be read without going through each channel's profit figures.
@@ -5724,6 +5738,12 @@ function renderChannels(monthData) {
   // two rows in this table, for the period on screen.
   const ttPfRow = (label) => grouped.flatMap(g => g.chans.map((c, j) => (c.label === label ? chsByKey[g.key][j].pf : null)));
   ttProfitFeed = { view: state.site + '|' + state.month, ready: !!pfReady, ads: ttPfRow('TikTok Ads').find(Boolean) || null, aff: ttPfRow('TikTok Affiliates').find(Boolean) || null };
+  // TikTok Ads and TikTok Affiliates orders as this table shows them (scaled); the TikTok Shop section's sources use the same counts.
+  const mktOrdOf = (label) => { const r = grouped.flatMap(g => g.chans.map((c, j) => (c.label === label ? chsByKey[g.key][j] : null))).find(Boolean); const o = r ? c4OrdersOf(r) : null; return o ? o.n : null; };
+  const ttMktNext = { view: state.site + '|' + state.month, ads: mktOrdOf('TikTok Ads'), aff: mktOrdOf('TikTok Affiliates') };
+  const ttMktSame = !!ttMktOrders && ttMktOrders.view === ttMktNext.view && ttMktOrders.ads === ttMktNext.ads && ttMktOrders.aff === ttMktNext.aff;
+  ttMktOrders = ttMktNext;
+  if (!ttMktSame && state.site === 'com') renderTikTokShop(getMonthData());
   paintTtProfitBox();
   const pfSum = (list) => {
     const ps = list.filter(Boolean);
@@ -5766,6 +5786,7 @@ function renderChannels(monthData) {
         : line('', 'Shipping', `${fmtVal(Math.round(pf.orders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''} × ${fmtVal(pfShipPer, 'currency-cents')} per order. Per order = carrier shipping in Other Costs (${pfLinesText(pfShipOnlyLines)} = ${fmtVal(pfShipOnly, 'currency-full')}) ÷ ${fmtVal(pfOrders, 'number')} orders in the period`, pf.shipping, '−'),
       line('', 'Fulfilment', `${fmtVal(Math.round(pf.orders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''} × ${fmtVal(pfFulfilPer, 'currency-cents')} per order. Per order = boxes + pick &amp; pack in Other Costs (${pfLinesText(pfFulfilLines)} = ${fmtVal(pfFulfil, 'currency-full')}) ÷ ${fmtVal(pfOrders, 'number')} orders in the period`, pf.fulfil, '−'),
       c.plug && !pf.spend ? '' : line('', 'Ad spend', spendHow, pf.spend, '−'),
+      pf.txFee > 0.5 ? line('', 'TikTok Shop transaction fee', 'TikTok’s referral fee from the settlement for the period, applied to each TikTok channel', pf.txFee, '−') : '',
       pf.agency > 0.5 ? line('', 'PPC agency fee', `${fmtVal(PPC_FEE_PCT, 'percent')} of the ad spend (spend × 1.09)`, pf.agency, '−') : '',
       `<div class="c4-pf-line is-profit${pf.profit < 0 ? ' is-neg' : ''}"><span class="c4-pf-lbl">Profit</span><span class="c4-pf-val">${pf.profit < -0.5 ? '−' : ''}${fmtVal(Math.abs(pf.profit), 'currency-full')}</span><span class="c4-pf-pct">${pfMargin(pf.margin)}</span></div>`,
     ].join('');
