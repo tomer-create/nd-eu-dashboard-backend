@@ -4056,6 +4056,7 @@ function renderTikTokShop(monthData, opts = {}) {
   // affiliate figures to that basis.
   const gmvBase = gmvShown && gmv ? gmvShown : gmv;
   const grossBase = tt.gross_sales || 0; // every percentage in this section is on gross sales; the TikTok Shop GMV box keeps GMV
+  const grossK = gmvBase ? grossBase / gmvBase : 1; // revenue lines are shown on gross sales: GMV figure × gross ÷ GMV
   const kB = gmv ? gmvBase / gmv : 1;
   const ovlCalc = (g, cv, a, measured) => {
     const m = Math.min(cv, measured || 0), floor = Math.max(0, cv + a - g);
@@ -4402,7 +4403,7 @@ function renderTikTokShop(monthData, opts = {}) {
   const lineMetrics = (l) => ({ rev: l.rev, cost: l.cost, roas: l.cost ? l.rev / l.cost : null, aov: l.orders && l.nr !== null && l.nr !== undefined ? l.rev * l.nr / l.orders : null });
   const chgOf = (curV, prevV) => (curV === null || curV === undefined || prevV === null || prevV === undefined || !prevV) ? null : (curV - prevV) / Math.abs(prevV);
   const comboTotalCost = srcLines.reduce((a, l) => a + (l.cost || 0), 0);
-  const totalLine = { name: 'Total', rev: gmvBase, cost: comboTotalCost, orders: ttOrdersShown, nr: curCtx.netRatio };
+  const totalLine = { name: 'Total', rev: grossBase, cost: comboTotalCost, orders: ttOrdersShown, nr: grossBase ? (curCtx.netRatio * gmvBase) / grossBase : null };
   const totalPriorLine = (kind) => {
     const pl = priorLines[kind], pc = priors[kind];
     if (!pl || !pc) return null;
@@ -4410,8 +4411,8 @@ function renderTikTokShop(monthData, opts = {}) {
     // Prior GMV from the GMV tile's own YoY / MoM (2026-10-28 review: the
     // Total's change differed from the tile's — +15% vs +30% — because the
     // current Total is TikTok's analytics GMV and the prior one order data).
-    const chT = proxyChange(kind);
-    const revP = chT !== null && chT !== undefined && (1 + chT) !== 0 ? gmvBase / (1 + chT) : pc.gmv;
+    const chG = tt[kind] ? tt[kind].gross_sales : null;
+    const revP = chG !== null && chG !== undefined && (1 + chG) !== 0 ? grossBase / (1 + chG) : pc.gmv * grossK;
     return { rev: revP, cost: costKnown ? pl.reduce((a, l) => a + (l.cost || 0), 0) : null, orders: pc.orders, nr: pc.netRatio !== null && pc.netRatio !== undefined ? pc.netRatio * pc.gmv / revP : null };
   };
   // AOV on net orders (2026-11-16, Tomer: "on TikTok Shop in the Revenue &
@@ -4486,6 +4487,9 @@ function renderTikTokShop(monthData, opts = {}) {
   const scaleMax = Math.max(1, ...srcLines.map(l => Math.max(l.rev || 0, l.cost || 0)));
   const barW = v => Math.max(0, Math.min(100, (v || 0) / scaleMax * 100)).toFixed(1);
   const dash = (why) => `<span class="c4-dim"${why ? ` title="${why}"` : ''}>—</span>`;
+  // Organic = what is left of Gross Sales after TikTok Ads and Affiliate, on the gross-sales basis.
+  const srcRev = (n) => ((srcLines.find(x => x.name === n) || {}).rev || 0) * grossK;
+  const remainGross = grossBase - srcRev('TikTok Ads') - srcRev('Affiliate');
   const comboRow = (l) => l.overlapLine ? `<tr class="tt-ovl-row">
       <td><span class="tt-src-name"><i style="background:transparent;border:1px dashed var(--text-muted)"></i>Counted by both</span><div class="tt-rc-sub">orders in both TikTok Ads and Affiliate — counted once${overlapEstimated ? ' (partly estimated)' : ''}</div></td>
       <td>−${fmtVal(-l.rev, 'currency-full')}<div class="tt-rc-sub">${grossBase ? fmtVal(-l.rev / grossBase, 'percent') + ' of gross sales' : ''}</div></td>
@@ -4493,9 +4497,9 @@ function renderTikTokShop(monthData, opts = {}) {
     </tr>` : `<tr>
       <td><span class="tt-src-name"><i style="background:${l.color}"></i>${l.name}</span>
         <span class="tt-rc-bars" aria-hidden="true"><span class="tt-rc-rev" style="width:${barW(l.rev)}%;background:${l.color}"></span><span class="tt-rc-cost" style="width:${barW(l.cost)}%"></span></span></td>
-      <td>${fmtVal(l.rev, 'currency-full')}<div class="tt-rc-sub">${grossBase ? fmtVal((l.rev || 0) / grossBase, 'percent') + ' of gross sales' : ''}</div>${rcChg(l, 'rev')}</td>
+      <td>${l.name === 'Organic' ? fmtVal(Math.max(0, remainGross), 'currency-full') : fmtVal(l.rev * grossK, 'currency-full')}<div class="tt-rc-sub">${l.name === 'Organic' ? (remainGross < 0 ? `Remaining is ${fmtVal(remainGross, 'currency-full')} after TikTok Ads and Affiliate (their overlap)` : `Remaining after TikTok Ads and Affiliate · ${grossBase ? fmtVal(Math.max(0, remainGross) / grossBase, 'percent') : '—'} of gross sales`) : (grossBase ? fmtVal((l.rev || 0) * grossK / grossBase, 'percent') + ' of gross sales' : '')}</div>${rcChg(l, 'rev')}</td>
       <td>${l.cost === null || l.cost === undefined ? dash(l.name === 'Organic' ? 'Organic sales have no direct TikTok cost' : 'No cost figures for this period') : fmtVal(l.cost, 'currency-full')}<div class="tt-rc-sub">${l.costSub || ''}</div>${l.cost === null || l.cost === undefined ? '' : rcChg(l, 'cost')}</td>
-      <td>${l.cost ? fmtVal(l.rev / l.cost, 'ratio') + rcChg(l, 'roas') : dash(l.name === 'Organic' ? 'No cost, so no ROAS' : 'No cost for this period')}</td>
+      <td>${l.cost ? fmtVal((l.rev * grossK) / l.cost, 'ratio') + rcChg(l, 'roas') : dash(l.name === 'Organic' ? 'No cost, so no ROAS' : 'No cost for this period')}</td>
       <td>${typeof l.orders === 'number' && l.orders > 0 ? fmtVal(Math.round(l.orders), 'number') + (l.ordersEst ? '<div class="tt-rc-sub">est.</div>' : '') : dash(l.ordersWhy || 'No order count for this source')}</td>
       <td>${aovNet(l, 'cur') !== null ? fmtVal(aovNet(l, 'cur'), 'currency') + `<div class="tt-rc-sub">≈ ${fmtVal(Math.round(l.orders * netOrdK.cur), 'number')} net orders${l.ordersEst ? ' (est.)' : ''}</div>` + rcChg(l, 'aov') : (l.orders && osPending ? '…' : dash(l.orders ? (osWhy || 'Needs the cancelled / refunded orders') : l.ordersWhy))}</td>
     </tr>`;
@@ -4509,10 +4513,10 @@ function renderTikTokShop(monthData, opts = {}) {
       <thead><tr><th style="text-align:left">Source</th><th>Revenue</th><th>Cost</th><th>ROAS</th><th title="Orders per source — TikTok Ads: TikTok's own Shop conversions for its ads; Affiliate: TikTok's affiliate orders; Organic: estimated (Organic revenue ÷ the non-affiliate average order)">Orders</th><th title="Net Sales ÷ orders after cancelled and refunded orders">AOV (Net Orders)</th></tr></thead>
       <tbody>
         ${srcLines.map(comboRow).join('')}
-        <tr class="total-row"><td>Total <span style="color:var(--text-muted)">(TikTok Shop GMV)</span></td><td>${fmtVal(gmvBase, 'currency-full')}${rcChg(totalLine, 'rev')}</td><td>${fmtVal(comboTotalCost, 'currency-full')}${rcChg(totalLine, 'cost')}</td><td>${comboTotalCost ? fmtVal(gmvBase / comboTotalCost, 'ratio') + rcChg(totalLine, 'roas') : '—'}</td><td>${typeof ttOrdersShown === 'number' ? fmtVal(ttOrdersShown, 'number') + '<div class="tt-rc-sub">TikTok Shop orders</div>' : '—'}</td><td>${aovNet(totalLine, 'cur') !== null ? fmtVal(aovNet(totalLine, 'cur'), 'currency') + `<div class="tt-rc-sub">${fmtVal(netOrdersShown, 'number')} net orders</div>` + rcChg(totalLine, 'aov') : (osPending ? '…' : '—')}</td></tr>
+        <tr class="total-row"><td>Total <span style="color:var(--text-muted)">(Gross sales, not TikTok Shop GMV)</span></td><td>${fmtVal(grossBase, 'currency-full')}${rcChg(totalLine, 'rev')}</td><td>${fmtVal(comboTotalCost, 'currency-full')}${rcChg(totalLine, 'cost')}</td><td>${comboTotalCost ? fmtVal(grossBase / comboTotalCost, 'ratio') + rcChg(totalLine, 'roas') : '—'}</td><td>${typeof ttOrdersShown === 'number' ? fmtVal(ttOrdersShown, 'number') + '<div class="tt-rc-sub">TikTok Shop orders</div>' : '—'}</td><td>${aovNet(totalLine, 'cur') !== null ? fmtVal(aovNet(totalLine, 'cur'), 'currency') + `<div class="tt-rc-sub">${fmtVal(netOrdersShown, 'number')} net orders</div>` + rcChg(totalLine, 'aov') : (osPending ? '…' : '—')}</td></tr>
       </tbody>
     </table>
-    <div class="tt-note">Revenue: TikTok Ads = Triple Whale's TikTok Ads conversion value (the same figure as in Marketing &amp; Sales Channel Performance); ${creatorMode
+    <div class="tt-note">Revenue: each source's figure is on TikTok Shop GMV, shown on gross sales (× gross sales ÷ TikTok Shop GMV for the period); TikTok Ads = Triple Whale's TikTok Ads conversion value; ${creatorMode
       ? `Affiliate = ${aff.creator_src === 'api' ? `TikTok Affiliate Center's Creator-attributed GMV, straight from TikTok (TikTok Shop API: what buyers paid for the creator-attributed items of every affiliate order, incl. the shipping they paid, by order day in GMT-8 like the Affiliate Center).` : `TikTok's creator-attributed GMV estimated from TikTok's order data (TikTok's own figure isn't connected yet): price − seller discount of every order that paid a creator commission, by order day in Pacific time. TikTok counts only the items a creator sold, so this runs a few % above TikTok's.`} Organic = TikTok Shop GMV − TikTok Ads − Affiliate, with the ${fmtVal(overlap,'currency-full')} of affiliate orders TikTok Ads also claims (ads on a creator's content${overlapEstimated ? '; partly estimated so Organic isn’t below $0' : ''}) counted once.`
       : `Affiliate = the share of TikTok's order data that paid a creator commission, applied to TikTok Shop GMV, less ${fmtVal(overlap,'currency-full')} of affiliate orders TikTok Ads already counts${overlapEstimated ? ' (partly estimated)' : ''}; Organic = TikTok Shop GMV − (Affiliate + TikTok Ads).`} ${creatorMode && overlap > 0.5 ? 'Total = TikTok Shop GMV, the same figure as the GMV tile above (TikTok Ads and Affiliate overlap by the orders both claim).' : 'The lines add up to TikTok Shop GMV — the same figure as the GMV tile above.'} Costs as in “TikTok costs” below, grouped by source — Affiliate = commission + samples (TikTok Gifting) + sample shipping. ROAS = revenue ÷ cost. AOV is on net orders, like the AOV (Net Orders) tile: each line's share of the Net Sales tile ÷ its orders after cancelled and refunded orders (its orders × Net Orders ÷ Orders for the period), so the Total equals that tile. Every line's share = its revenue × Net Sales ÷ TikTok Shop GMV. Orders: TikTok Ads = TikTok's own conversions for its ads; Affiliate = ${creatorMode ? 'the orders that paid a creator commission' : 'affiliate orders in TikTok\'s order data, less the ones TikTok Ads also counts'}; Organic is estimated — Organic GMV ÷ the average order without a creator commission (TikTok counts many affiliate orders as Ads conversions too, so they can't simply be subtracted). YoY / ${mLabel}: same calculation for the comparison period; the Affiliate cost's changes use TikTok's own commission and sample figures for the same days (see “TikTok costs”). The comparison periods use TikTok’s order data for GMV (gross + shipping − product discounts). The TikTok Shop transaction fee covers every order, so it isn't given to a source and isn't in this table (it is in “TikTok costs” and the TikTok ROAS tile).</div>`;
 
