@@ -5795,7 +5795,8 @@ function renderChannels(monthData) {
     const aovWhy = `Revenue ÷ orders of the ${withAov} channel${withAov === 1 ? '' : 's'} here with an order count`;
     // Organic: one line — Revenue and Avg order value only (no spend / ROAS).
     const orgShownOrd = chsByKey[g.key].reduce((t, ch) => t + ((c4OrdersOf(ch) || {}).n || 0), 0);
-    const orgAov = !chgLoading && orgTw && orgTw.revenue && orgShownOrd ? orgTw.revenue / orgShownOrd : null;
+    const orgRev = g.chans.reduce((t, c) => t + (c.revenue_actual || 0), 0);
+    const orgAov = !chgLoading && orgRev && orgShownOrd ? orgRev / orgShownOrd : null;
     // Organic's profit: a tile, and its costs in a panel under the tiles.
     const orgPf = oneLine && chs[0] ? chs[0].pf : null;
     const orgPfId = oneLine && g.chans[0] ? pfId(g.key, g.chans[0].label) : '';
@@ -5803,14 +5804,14 @@ function renderChannels(monthData) {
     const orgPfTile = !oneLine ? '' : tile('Profit', orgPf ? pfMoney(orgPf.profit) : (chgLoading ? '…' : '—'), null,
       `<div class="pbar-pct c4-tile-sub">${orgPf ? `${pfMargin(orgPf.margin)} margin · <button type="button" class="c4-pf-link" data-c4pf="${orgPfId}" aria-expanded="${orgPfOpen}" aria-controls="c4pf-${orgPfId}">${orgPfOpen ? 'Hide costs' : 'Show costs'}</button>` : (chgLoading ? 'Loading…' : `<span title="${pfWhyBlank}">Not available yet</span>`)}</div>`);
     const orgPfPanel = orgPf ? `<div class="c4-pf-panel" id="c4pf-${orgPfId}"${orgPfOpen ? '' : ' hidden'}>${c4PfDetail(orgPf, g.chans[0])}</div>` : '';
-    const orgWhy = 'Triple Whale’s organic channels (Organic & Social + Direct): their revenue ÷ their orders — the same method as the other channels’ Avg order';
+    const orgWhy = 'The Organic revenue above ÷ the Organic orders above (the scaled, estimated count)';
     const gOrdRows = chs.map(ch => c4OrdersOf(ch)).filter(Boolean);
     const gOrd = gOrdRows.reduce((t, o) => t + o.n, 0);
     const gOrdEst = gOrdRows.filter(o => o.est).length;
     const gOrdSub = chgLoading ? 'Loading…' : (gOrdRows.length ? (gOrdEst ? `${gOrdEst} of ${chs.length} channel${chs.length === 1 ? '' : 's'} estimated (≈)` : 'Attributed orders of the channels in this group') : 'No order counts for the channels in this group');
     const gTiles = oneLine ? `<div class="c4-tiles c4-gtiles">
       ${tile('Revenue', fmtVal(rv, 'currency-full'), oneChip(gch, 'revenue', 'revenue'), pctTile(rv, rvG, 'revenue'))}
-      ${tile('Avg order value', chgLoading ? '…' : (orgAov !== null ? fmtVal(orgAov, 'currency-full') : '—'), null, `<div class="pbar-pct c4-tile-sub" title="${orgWhy}">${chgLoading ? 'Loading…' : (orgAov !== null ? `Triple Whale organic &amp; direct` : 'No organic order count from Triple Whale')}</div>`)}
+      ${tile('Avg order value', chgLoading ? '…' : (orgAov !== null ? fmtVal(orgAov, 'currency-full') : '—'), null, `<div class="pbar-pct c4-tile-sub" title="${orgWhy}">${chgLoading ? 'Loading…' : (orgAov !== null ? `Organic revenue ÷ Organic orders` : 'No Organic orders')}</div>`)}
       ${tile('Orders', chgLoading ? '…' : (gOrdRows.length ? `${gOrdEst ? '≈ ' : ''}${fmtVal(gOrd, 'number')}` : '—'), null, `<div class="pbar-pct c4-tile-sub">${gOrdSub}</div>`)}
       ${orgPfTile}
     </div>${orgPfPanel}` : `<div class="c4-tiles c4-gtiles c4-tiles-5">
