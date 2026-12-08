@@ -5520,7 +5520,32 @@ function renderChannels(monthData) {
   // Orders per channel (2026-11-18, Tomer: "add number of orders on each
   // channel"): the attributed orders behind Avg order; channels without an
   // order count show revenue ÷ AOV, marked ≈.
-  const c4OrdersOf = (ch) => ch.aovOrders > 0 ? { n: ch.aovOrders, est: false } : (ch.pf && ch.pf.orders > 0 ? { n: ch.pf.orders, est: true } : null);
+  const c4OrdRaw = (ch) => ch.aovOrders > 0 ? { n: ch.aovOrders, est: false } : (ch.pf && ch.pf.orders > 0 ? { n: ch.pf.orders, est: true } : null);
+  // Orders can't add up above Shopify's order count (Key Metrics): the channels'
+  // attributed counts overlap, so when they add up to more, every count is
+  // scaled by the same share (largest remainder) so the channels total exactly
+  // Shopify's number. Groups, the All channels tile and each row use these.
+  const shopOrdersK = (monthData.kpis || []).find(x => x.label === 'Number of Orders');
+  const shopOrders = shopOrdersK && !shopOrdersK.no_data && typeof shopOrdersK.actual === 'number' ? shopOrdersK.actual : null;
+  const c4OrdScaleFor = () => {
+    if (shopOrders === null) return null;
+    const rows = Object.values(chsByKey).flat().map(ch => ({ ch, o: c4OrdRaw(ch) })).filter(r => r.o);
+    const sum = rows.reduce((t, r) => t + r.o.n, 0);
+    if (sum <= shopOrders) return null;
+    const k = shopOrders / sum;
+    let left = shopOrders;
+    rows.forEach(r => { r.f = Math.floor(r.o.n * k); left -= r.f; r.rem = r.o.n * k - r.f; });
+    rows.slice().sort((a, b) => b.rem - a.rem).forEach(r => { if (left > 0) { r.f++; left--; } });
+    const map = new Map();
+    rows.forEach(r => map.set(r.ch, { n: r.f, est: r.o.est }));
+    return map;
+  };
+  const c4OrdersOf = (ch) => {
+    const raw = c4OrdRaw(ch);
+    if (!raw) return null;
+    const m = c4OrdScaleFor();
+    return m && m.has(ch) ? m.get(ch) : raw;
+  };
   const c4OrdersCell = (ch) => {
     if (chgLoading && !(ch.aovOrders > 0)) return '<span class="c4-dim">…</span>';
     const o = c4OrdersOf(ch);
@@ -5775,14 +5800,15 @@ function renderChannels(monthData) {
     const gOrdSub = chgLoading ? 'Loading…' : (gOrdRows.length ? (gOrdEst ? `${gOrdEst} of ${chs.length} channel${chs.length === 1 ? '' : 's'} estimated (≈)` : 'Attributed orders of the channels in this group') : 'No order counts for the channels in this group');
     const gTiles = oneLine ? `<div class="c4-tiles c4-gtiles">
       ${tile('Revenue', fmtVal(rv, 'currency-full'), oneChip(gch, 'revenue', 'revenue'), pctTile(rv, rvG, 'revenue'))}
-      ${tile('Avg order value', chgLoading ? '…' : (orgAov !== null ? fmtVal(orgAov, 'currency-full') : '—'), null, `<div class="pbar-pct c4-tile-sub" title="${orgWhy}">${chgLoading ? 'Loading…' : (orgAov !== null ? `Triple Whale organic &amp; direct: ${fmtVal(orgTw.orders, 'number')} orders` : 'No organic order count from Triple Whale')}</div>`)}
+      ${tile('Avg order value', chgLoading ? '…' : (orgAov !== null ? fmtVal(orgAov, 'currency-full') : '—'), null, `<div class="pbar-pct c4-tile-sub" title="${orgWhy}">${chgLoading ? 'Loading…' : (orgAov !== null ? `Triple Whale organic &amp; direct` : 'No organic order count from Triple Whale')}</div>`)}
+      ${tile('Orders', chgLoading ? '…' : (gOrdRows.length ? `${gOrdEst ? '≈ ' : ''}${fmtVal(gOrd, 'number')}` : '—'), null, `<div class="pbar-pct c4-tile-sub">${gOrdSub}</div>`)}
       ${orgPfTile}
     </div>${orgPfPanel}` : `<div class="c4-tiles c4-gtiles c4-tiles-5">
       ${tile('Spend', fmtVal(sp, 'currency-full'), oneChip(gch, 'spend', 'spend'), pctTile(sp, spG, 'spend'))}
       ${tile('Revenue', fmtVal(rv, 'currency-full'), oneChip(gch, 'revenue', 'revenue'), pctTile(rv, rvG, 'revenue'))}
       ${tile('Overall ROAS', gRoas !== null ? fmtVal(gRoas, 'ratio') : '—', oneChip(gch, 'roas', 'roas'), roasTile(gRoas, gRoasGoal))}
       ${tile('Orders', chgLoading ? '…' : (gOrdRows.length ? fmtVal(gOrd, 'number') : '—'), null, `<div class="pbar-pct c4-tile-sub">${gOrdSub}</div>`)}
-      ${tile('Avg order value', gch.loading ? '…' : (gch.aov !== null ? fmtVal(gch.aov, 'currency-full') : '—'), null, `<div class="pbar-pct c4-tile-sub">${gch.loading ? 'Loading…' : (gch.aov !== null ? `${aovWhy} (${fmtVal(aOrd, 'number')} orders)` : 'No order counts for the channels in this group')}</div>`)}
+      ${tile('Avg order value', gch.loading ? '…' : (gch.aov !== null ? fmtVal(gch.aov, 'currency-full') : '—'), null, `<div class="pbar-pct c4-tile-sub">${gch.loading ? 'Loading…' : (gch.aov !== null ? aovWhy : 'No order counts for the channels in this group')}</div>`)}
     </div>`;
     const gTotal = `<tr class="c4-gtotal">
       <td><span class="c4-name">${g.name} — total</span><span class="c4-src">Total cost, revenue and ROAS of the channels above</span></td>
@@ -5873,15 +5899,15 @@ function renderChannels(monthData) {
   // Number of orders (2026-12-08, Tomer: the total must not be less than a group):
   // the channels' orders added up, the same way each group's Orders tile does.
   const allOrdRows = grouped.flatMap(g => (chsByKey[g.key] || []).map(ch => c4OrdersOf(ch)).filter(Boolean));
-  const allOrd = allOrdRows.reduce((t, o) => t + o.n, 0);
-  const allOrdEst = allOrdRows.some(o => o.est);
+  const allOrd = shopOrders !== null ? shopOrders : allOrdRows.reduce((t, o) => t + o.n, 0);
+  const allOrdEst = shopOrders === null && allOrdRows.some(o => o.est);
   const tiles = `<div class="c4-tiles">
     ${tile('Total Marketing Spend', fmtVal(totSpendActual, 'currency-full'), tileChips('spend', 'spend'), pctTile(totSpendActual, totSpendGoal, 'spend'))}
     ${tile('Revenue from channels', fmtVal(totRevActual, 'currency-full'), tileChips('revenue', 'revenue'), pctTile(totRevActual, totRevGoal, 'revenue'))}
     ${tile('Overall ROAS', totRoas !== null ? fmtVal(totRoas, 'ratio') : '—', tileChips('roas', 'roas'), roasTile(totRoas, totRoasGoal))}
     ${tile('Top revenue channel', top ? c4Name(top.label) : '—', null, `<div class="pbar-pct c4-tile-sub">${top ? `${fmtVal(top.revenue_actual, 'currency-full')} · ${fmtVal(top.revenue_ratio, 'percent')} of sales${top.roas ? ' · ' + fmtVal(top.roas, 'ratio') + ' ROAS' : ''}` : 'No channel revenue yet'}</div>`)}
     ${tile('Avg order', storeAov !== null ? fmtVal(storeAov, 'currency-cents') : '—', c4Chip(aovKpi ? (mode === 'yoy' ? aovKpi.yoy : aovKpi.mom) : null, 'revenue', false, 'No comparison for AOV'), `<div class="pbar-pct c4-tile-sub" title="Shopify's AOV: (Gross Sales − Discounts) ÷ orders">Shopify AOV${ordersN !== null ? ` · ${fmtVal(ordersN, 'number')} orders` : ''} (same as Key Metrics)</div>`)}
-    ${tile('Number of orders', chgLoading ? '…' : (allOrdRows.length ? `${allOrdEst ? '≈ ' : ''}${fmtVal(allOrd, 'number')}` : '—'), null, `<div class="pbar-pct c4-tile-sub" title="The channels' orders added up, as in each group's Orders tile">Channels' orders added up</div>`)}
+    ${tile('Number of orders', chgLoading ? '…' : ((allOrdRows.length || shopOrders !== null) ? `${allOrdEst ? '≈ ' : ''}${fmtVal(allOrd, 'number')}` : '—'), null, `<div class="pbar-pct c4-tile-sub" title="Shopify's order count; the channels' counts are scaled to add up to it">${shopOrders !== null ? 'Shopify’s order count (same as Key Metrics)' : 'Channels’ orders added up'}</div>`)}
   </div>`;
 
   // Compare switch + what the changes compare with.
