@@ -4401,7 +4401,7 @@ function renderTikTokShop(monthData, opts = {}) {
   const lineMetrics = (l) => ({ rev: l.rev, cost: l.cost, roas: l.cost ? l.rev / l.cost : null, aov: l.orders && l.nr !== null && l.nr !== undefined ? l.rev * l.nr / l.orders : null });
   const chgOf = (curV, prevV) => (curV === null || curV === undefined || prevV === null || prevV === undefined || !prevV) ? null : (curV - prevV) / Math.abs(prevV);
   const comboTotalCost = srcLines.reduce((a, l) => a + (l.cost || 0), 0);
-  const totalLine = { name: 'Total', rev: gmvBase, cost: comboTotalCost, orders: tt.orders, nr: curCtx.netRatio };
+  const totalLine = { name: 'Total', rev: gmvBase, cost: comboTotalCost, orders: ttOrdersShown, nr: curCtx.netRatio };
   const totalPriorLine = (kind) => {
     const pl = priorLines[kind], pc = priors[kind];
     if (!pl || !pc) return null;
@@ -4508,7 +4508,7 @@ function renderTikTokShop(monthData, opts = {}) {
       <thead><tr><th style="text-align:left">Source</th><th>Revenue</th><th>Cost</th><th>ROAS</th><th title="Orders per source — TikTok Ads: TikTok's own Shop conversions for its ads; Affiliate: TikTok's affiliate orders; Organic: estimated (Organic revenue ÷ the non-affiliate average order)">Orders</th><th title="Net Sales ÷ orders after cancelled and refunded orders">AOV (Net Orders)</th></tr></thead>
       <tbody>
         ${srcLines.map(comboRow).join('')}
-        <tr class="total-row"><td>Total <span style="color:var(--text-muted)">(TikTok Shop GMV)</span></td><td>${fmtVal(gmvBase, 'currency-full')}${rcChg(totalLine, 'rev')}</td><td>${fmtVal(comboTotalCost, 'currency-full')}${rcChg(totalLine, 'cost')}</td><td>${comboTotalCost ? fmtVal(gmvBase / comboTotalCost, 'ratio') + rcChg(totalLine, 'roas') : '—'}</td><td>${typeof tt.orders === 'number' ? fmtVal(tt.orders, 'number') + '<div class="tt-rc-sub">TikTok Shop orders</div>' : '—'}</td><td>${aovNet(totalLine, 'cur') !== null ? fmtVal(aovNet(totalLine, 'cur'), 'currency') + `<div class="tt-rc-sub">${fmtVal(netOrdersShown, 'number')} net orders</div>` + rcChg(totalLine, 'aov') : (osPending ? '…' : '—')}</td></tr>
+        <tr class="total-row"><td>Total <span style="color:var(--text-muted)">(TikTok Shop GMV)</span></td><td>${fmtVal(gmvBase, 'currency-full')}${rcChg(totalLine, 'rev')}</td><td>${fmtVal(comboTotalCost, 'currency-full')}${rcChg(totalLine, 'cost')}</td><td>${comboTotalCost ? fmtVal(gmvBase / comboTotalCost, 'ratio') + rcChg(totalLine, 'roas') : '—'}</td><td>${typeof ttOrdersShown === 'number' ? fmtVal(ttOrdersShown, 'number') + '<div class="tt-rc-sub">TikTok Shop orders</div>' : '—'}</td><td>${aovNet(totalLine, 'cur') !== null ? fmtVal(aovNet(totalLine, 'cur'), 'currency') + `<div class="tt-rc-sub">${fmtVal(netOrdersShown, 'number')} net orders</div>` + rcChg(totalLine, 'aov') : (osPending ? '…' : '—')}</td></tr>
       </tbody>
     </table>
     <div class="tt-note">Revenue: TikTok Ads = Triple Whale's TikTok Ads conversion value (the same figure as in Marketing &amp; Sales Channel Performance); ${creatorMode
