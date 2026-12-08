@@ -7854,6 +7854,20 @@ function discountView(md) {
   } else if (tkp) {
     tkp.b.items.push({ ...tkp.it, key: 'tiktok_nd', label: 'TikTok discounts (ND pays)' });
   }
+  // 2026-12-08 (Tomer): Other order offers go under Other manual discounts.
+  const mo = take('manual'), oo = take('offers');
+  const parts = [mo, oo].filter(Boolean);
+  if (parts.length) {
+    const merged = { ...parts[0].it, key: 'manual', label: 'Other manual discounts' };
+    if (parts.length === 2) {
+      merged.discount_value = num(mo.it.discount_value) + num(oo.it.discount_value);
+      merged.discounted_gross = num(mo.it.discounted_gross) + num(oo.it.discounted_gross);
+      merged.orders_gross = num(mo.it.orders_gross) + num(oo.it.orders_gross);
+      merged.orders = num(mo.it.orders) + num(oo.it.orders);
+      merged.products = [...(mo.it.products || []), ...(oo.it.products || [])];
+    }
+    parts[0].b.items.push(merged);
+  }
   // Free shipping — hidden.
   const fs = take('free_shipping');
   let fsValue = 0;
@@ -7908,7 +7922,10 @@ function renderDiscountSplit(monthData) {
   // Total = Key Metrics' Discounts (2026-11-04) → buckets added up (2026-11-16)
   // → since 2026-11-18 the Goal Tracker's Discounts box shows this same Total
   // (see discountView), so the two are equal again.
-  const tot = view.total;
+  // 2026-12-08 (Tomer: remove the reconciliation line and show the real total):
+  // the Total is the lines above added up. The Goal Tracker keeps Shopify's
+  // figure (view.total).
+  const tot = sp.buckets.reduce((s, b) => s + (typeof b.discount_value === 'number' ? b.discount_value : 0), 0);
   const gross = monthData.discounts_total_gross || sp.total.gross_sales || 0;
   const pct = v => fmtVal(v, 'percent');
   const ofDisc = v => tot ? pct((v || 0) / tot) : '—';
@@ -7946,7 +7963,6 @@ function renderDiscountSplit(monthData) {
       <td style="font-size:11px;color:var(--text-muted)">${ofGross(p.discount_value)}</td>
     </tr>`).join('');
   let body = '';
-  const recon = view.reconciliation;
   sp.buckets.forEach(b => {
     const open = !!splitOpen[b.key];
     const items = b.items.filter(i => Math.abs(i.discount_value || 0) >= 0.005);
@@ -7968,22 +7984,11 @@ function renderDiscountSplit(monthData) {
       <td>${ofGross(i.discount_value)}</td>
     </tr>` + giftRows(b, i, open)).join('');
   });
-  if (typeof recon === 'number') {
-    body += `<tr class="disc-group disc-recon">
-      <td><strong>Reconciliation to Shopify</strong><div style="font-size:10px;color:var(--text-muted);font-weight:500">Shopify’s Discounts (Key Metrics) less the lines above — each line keeps its own value</div></td>
-      <td>—</td>
-      <td><strong>${fmtVal(recon, 'currency-full')}</strong></td>
-      <td>—</td>
-      <td>${tot ? pct(recon / tot) : '—'}</td>
-      <td>—</td>
-      <td>${ofGross(recon)}</td>
-    </tr>`;
-  }
   const totalRow = `<tr class="total-row">
-      <td>Total<div style="font-size:10px;color:var(--text-muted);font-weight:500">= Discounts in Key Metrics · each order once</div></td>
+      <td>Total<div style="font-size:10px;color:var(--text-muted);font-weight:500">= the lines above added up · each order once</div></td>
       <td>${gs(sp.total)}</td>
       <td>${fmtVal(tot, 'currency-full')}</td>
-      <td>${ratio(sp.total)}</td>
+      <td>${ratio({ ...sp.total, discount_value: tot })}</td>
       <td>${tot ? '100%' : '—'}</td>
       <td>${n(sp.total.orders)}</td>
       <td>${ofGross(tot)}</td>
