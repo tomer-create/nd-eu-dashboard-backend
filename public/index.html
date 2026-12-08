@@ -3854,10 +3854,10 @@ function renderTikTokShop(monthData, opts = {}) {
     if (!c || c.refunds === null || c.refunds === undefined || g === null || g === undefined || (1 + g) === 0) return null;
     return (1 + c.refunds) / (1 + g) - 1;
   };
-  // The Refunds tile ÷ the GMV tile: Seller Center's refunds when they cover
+  // The Refunds tile ÷ Gross Sales: Seller Center's refunds when they cover
   // the period, otherwise TikTok's order data (Triple Whale) — the same tile.
   const rrRefunds = scRefunds !== null ? scRefunds : (typeof tt.refunds === 'number' ? tt.refunds : null);
-  const scRate = rrRefunds !== null && gmvShown ? rrRefunds / gmvShown : null;
+  const scRate = rrRefunds !== null && tt.gross_sales ? rrRefunds / tt.gross_sales : null;
   const gmvTip = 'TikTok Shop GMV = price × items sold + shipping fees − seller promotions − platform co-funding (TikTok Shop analytics). TikTok’s analytics run about two days behind, so the latest days — and any day TikTok’s analytics are missing — are filled from TikTok’s order data (Triple Whale) on the same formula to keep it month to date. YoY / ' + mLabel + ': same formula on TikTok’s order data, same days.';
   // Net Sales = TikTok payouts (2026-11-04, Tomer: "for TikTok Shop Net Sales
   // pull the payout amounts from TikTok seller"): what TikTok paid out to the
@@ -3972,7 +3972,7 @@ function renderTikTokShop(monthData, opts = {}) {
       : tile('Refunds', tt.refunds, 'currency-full', 'refunds', false, 'TikTok order data · by refund day'),
     scRate !== null
       ? tileV('Return Rate', fmtVal(scRate, 'percent'), rrChange('yoy'), rrChange('mom'), false,
-          fmtVal(rrRefunds, 'currency-full') + ' refunds ÷ ' + fmtVal(gmvShown, 'currency-full') + ' GMV',
+          fmtVal(rrRefunds, 'currency-full') + ' refunds ÷ ' + fmtVal(tt.gross_sales, 'currency-full') + ' gross sales',
           'TikTok Shop return rate = the Refunds tile ÷ the TikTok Shop GMV tile — TikTok Shop analytics (Seller Center) where they cover the period, TikTok’s order data for the rest; both at the prices customers paid; refunds are counted on the day they were issued. YoY / MoM: the change in the same ratio on TikTok’s order data.')
       : tileV('Return Rate', fmtVal(returnRate, 'percent'), returnRateYoy, returnRateMom, false,
           hasRefunds ? fmtVal(tt.refunds, 'currency-full') + ' refunds ÷ ' + fmtVal(tt.gross_sales, 'currency-full') + ' gross sales' + (gmvSC && gmvSC.status === 'loading' ? ' · loading TikTok’s figures…' : '') : 'Refunds not loaded yet — click Sync',
@@ -4055,6 +4055,7 @@ function renderTikTokShop(monthData, opts = {}) {
   // the three lines add up to the GMV tile. kB converts the Gross-Sales-based
   // affiliate figures to that basis.
   const gmvBase = gmvShown && gmv ? gmvShown : gmv;
+  const grossBase = tt.gross_sales || 0; // every percentage in this section is on gross sales; the TikTok Shop GMV box keeps GMV
   const kB = gmv ? gmvBase / gmv : 1;
   const ovlCalc = (g, cv, a, measured) => {
     const m = Math.min(cv, measured || 0), floor = Math.max(0, cv + a - g);
@@ -4111,12 +4112,12 @@ function renderTikTokShop(monthData, opts = {}) {
   const affNet = aff ? (creatorMode ? aff.creator_gmv : Math.max(0, affGmv * kB - overlap)) : null;
   const ovlShown = creatorMode ? overlap : 0; // the "Counted by both" line
   const organicGmv = aff ? Math.max(0, gmvBase - affNet - adsCV + ovlShown) : null; // ≥ 0 by construction; max() only guards rounding
-  const adsShare = gmvBase ? adsCV / gmvBase : 0;
+  const adsShare = grossBase ? adsCV / grossBase : 0;
   // Bar: TikTok Ads, Affiliate without the overlap, Organic (= 100%).
-  const affShare = gmvBase && aff ? (affNet - ovlShown) / gmvBase : 0;
-  const affShareFull = gmvBase && aff ? affNet / gmvBase : 0;
-  const orgShare = gmvBase && aff ? organicGmv / gmvBase : 0;
-  const comboShare = gmvBase ? Math.max(0, gmvBase - adsCV) / gmvBase : 0;
+  const affShare = grossBase && aff ? (affNet - ovlShown) / grossBase : 0;
+  const affShareFull = grossBase && aff ? affNet / grossBase : 0;
+  const orgShare = grossBase && aff ? organicGmv / grossBase : 0;
+  const comboShare = grossBase ? Math.max(0, grossBase - adsCV) / grossBase : 0;
   const ch = (key, hib) => { const c = ttChange(tt.yoy ? tt.yoy[key] : null, hib); return `<span class="kpi-yoy ${c.dir}">${c.str === null ? '—' : c.str}</span>`; };
   const chM = (key, hib) => { const c = ttChange(tt.mom ? tt.mom[key] : null, hib); return `<span class="kpi-yoy ${c.dir}">${c.str === null ? '—' : c.str}</span>`; };
   const adsRoas = tt.ads_spend ? adsCV / tt.ads_spend : null;
@@ -4126,11 +4127,11 @@ function renderTikTokShop(monthData, opts = {}) {
   const pctW = v => Math.max(0, v * 100).toFixed(2);
   const C1 = 'var(--series-1)', C2 = 'var(--series-2, #c97a3d)', C3 = 'var(--series-3, #5b9a6b)';
   const shareBar = aff
-    ? `<div class="tt-share" role="img" aria-label="TikTok Shop Ads ${fmtVal(adsShare,'percent')}, affiliate ${fmtVal(affShare,'percent')}, organic ${fmtVal(orgShare,'percent')} of GMV">
+    ? `<div class="tt-share" role="img" aria-label="TikTok Shop Ads ${fmtVal(adsShare,'percent')}, affiliate ${fmtVal(affShare,'percent')}, organic ${fmtVal(orgShare,'percent')} of gross sales">
         <span style="width:${pctW(adsShare)}%;background:${C1}"></span><span style="width:${pctW(affShare)}%;background:${C2}"></span><span style="width:${pctW(orgShare)}%;background:${C3}"></span>
       </div>
       <div class="tt-legend"><span><i style="background:${C1}"></i>TikTok Ads ${fmtVal(adsShare,'percent')}</span><span><i style="background:${C2}"></i>Affiliate ${fmtVal(affShareFull,'percent')}</span><span><i style="background:${C3}"></i>Organic ${fmtVal(orgShare,'percent')}</span></div>`
-    : `<div class="tt-share" role="img" aria-label="TikTok Shop Ads ${fmtVal(adsShare,'percent')} of GMV, affiliate and organic ${fmtVal(comboShare,'percent')}">
+    : `<div class="tt-share" role="img" aria-label="TikTok Shop Ads ${fmtVal(adsShare,'percent')} of gross sales, affiliate and organic ${fmtVal(comboShare,'percent')}">
         <span style="width:${pctW(adsShare)}%;background:${C1}"></span><span style="width:${pctW(comboShare)}%;background:${C2}"></span>
       </div>
       <div class="tt-legend"><span><i style="background:${C1}"></i>TikTok Ads ${fmtVal(adsShare,'percent')}</span><span><i style="background:${C2}"></i>Affiliate + Organic ${fmtVal(comboShare,'percent')}</span></div>`;
@@ -4269,15 +4270,15 @@ function renderTikTokShop(monthData, opts = {}) {
     : `<tr class="no-data-row"><td>${r.label}</td><td colspan="4">No data for this period</td></tr>`;
   const costTable = `
     <table class="dtable">
-      <thead><tr><th style="text-align:left">Cost</th><th>Amount</th><th>% of GMV</th><th>YoY</th><th>${mLabel}</th></tr></thead>
+      <thead><tr><th style="text-align:left">Cost</th><th>Amount</th><th>% of gross sales</th><th>YoY</th><th>${mLabel}</th></tr></thead>
       <tbody>
         ${costRows.map(r => r.v === null || r.v === undefined
           ? missingRow(r)
-          : `<tr><td>${r.label}${r.sub ? ` <span style="color:var(--text-muted)">(${r.sub})</span>` : ''}</td><td>${fmtVal(r.v,'currency-full')}</td><td>${gmvShown ? fmtVal(r.v/gmvShown,'percent') : '—'}</td><td>${cCell(r.yoy)}</td><td>${cCell(r.mom)}</td></tr>`).join('')}
-        <tr class="total-row"><td>Total TikTok costs</td><td>${fmtVal(totalCost,'currency-full')}</td><td>${gmvShown ? fmtVal(totalCost/gmvShown,'percent') : '—'}</td><td>${cCell(totalYoy)}</td><td>${cCell(totalMom)}</td></tr>
+          : `<tr><td>${r.label}${r.sub ? ` <span style="color:var(--text-muted)">(${r.sub})</span>` : ''}</td><td>${fmtVal(r.v,'currency-full')}</td><td>${grossBase ? fmtVal(r.v/grossBase,'percent') : '—'}</td><td>${cCell(r.yoy)}</td><td>${cCell(r.mom)}</td></tr>`).join('')}
+        <tr class="total-row"><td>Total TikTok costs</td><td>${fmtVal(totalCost,'currency-full')}</td><td>${grossBase ? fmtVal(totalCost/grossBase,'percent') : '—'}</td><td>${cCell(totalYoy)}</td><td>${cCell(totalMom)}</td></tr>
       </tbody>
     </table>
-    <div class="tt-note">“% of GMV” is on TikTok Shop GMV (the tile above). Product cost (COGS ${fmtVal(tt.cogs,'currency-full')}) isn't included. Sources: TikTok Ads spend — Triple Whale; Affiliate commission — TikTok Affiliate Center's Est. commission (the estimated creator commission + shop-ads commission on the period's affiliate orders, GMT-8 days, from TikTok's Affiliate API), YoY / ${mLabel} on the same figure; the P&amp;L sheet is only used when TikTok's figure isn't available; Samples (TikTok Gifting) — product cost of everything inside the $0 orders from the TikTok sales channel (the creator samples): each product's retail price × quantity, added up (2026-11-04: at retail, no longer 20% of it); YoY / ${mLabel} on the same formula; TikTok Shop transaction fee — TikTok's referral fee (its commission on each sale), plus any transaction fee / platform commission and the refund administration fee, from TikTok's settlement statements, by statement date; Sample shipping — one shipment per $0 order from the TikTok sales channel (the same orders as Samples / TikTok Gifting) × $11${platformDisc !== null ? `. The ${fmtVal(platformDisc, 'currency-full')} of TikTok platform discounts (TikTok pays) aren’t a cost to ND, so they’re not included` : ''}.</div>`;
+    <div class="tt-note">“% of gross sales” is on Gross Sales (the tile above). Product cost (COGS ${fmtVal(tt.cogs,'currency-full')}) isn't included. Sources: TikTok Ads spend — Triple Whale; Affiliate commission — TikTok Affiliate Center's Est. commission (the estimated creator commission + shop-ads commission on the period's affiliate orders, GMT-8 days, from TikTok's Affiliate API), YoY / ${mLabel} on the same figure; the P&amp;L sheet is only used when TikTok's figure isn't available; Samples (TikTok Gifting) — product cost of everything inside the $0 orders from the TikTok sales channel (the creator samples): each product's retail price × quantity, added up (2026-11-04: at retail, no longer 20% of it); YoY / ${mLabel} on the same formula; TikTok Shop transaction fee — TikTok's referral fee (its commission on each sale), plus any transaction fee / platform commission and the refund administration fee, from TikTok's settlement statements, by statement date; Sample shipping — one shipment per $0 order from the TikTok sales channel (the same orders as Samples / TikTok Gifting) × $11${platformDisc !== null ? `. The ${fmtVal(platformDisc, 'currency-full')} of TikTok platform discounts (TikTok pays) aren’t a cost to ND, so they’re not included` : ''}.</div>`;
 
   // Revenue & costs by source (2026-10-20, Tomer: "add Revenue by source and
   // TikTok costs on the same chart, when the cost of the affiliate should be
@@ -4487,12 +4488,12 @@ function renderTikTokShop(monthData, opts = {}) {
   const dash = (why) => `<span class="c4-dim"${why ? ` title="${why}"` : ''}>—</span>`;
   const comboRow = (l) => l.overlapLine ? `<tr class="tt-ovl-row">
       <td><span class="tt-src-name"><i style="background:transparent;border:1px dashed var(--text-muted)"></i>Counted by both</span><div class="tt-rc-sub">orders in both TikTok Ads and Affiliate — counted once${overlapEstimated ? ' (partly estimated)' : ''}</div></td>
-      <td>−${fmtVal(-l.rev, 'currency-full')}<div class="tt-rc-sub">${gmvBase ? fmtVal(-l.rev / gmvBase, 'percent') + ' of GMV' : ''}</div></td>
+      <td>−${fmtVal(-l.rev, 'currency-full')}<div class="tt-rc-sub">${grossBase ? fmtVal(-l.rev / grossBase, 'percent') + ' of gross sales' : ''}</div></td>
       <td>${dash('')}</td><td>${dash('')}</td><td>${dash('')}</td><td>${dash('Already counted in TikTok Ads and Affiliate')}</td>
     </tr>` : `<tr>
       <td><span class="tt-src-name"><i style="background:${l.color}"></i>${l.name}</span>
         <span class="tt-rc-bars" aria-hidden="true"><span class="tt-rc-rev" style="width:${barW(l.rev)}%;background:${l.color}"></span><span class="tt-rc-cost" style="width:${barW(l.cost)}%"></span></span></td>
-      <td>${fmtVal(l.rev, 'currency-full')}<div class="tt-rc-sub">${gmvBase ? fmtVal((l.rev || 0) / gmvBase, 'percent') + ' of GMV' : ''}</div>${rcChg(l, 'rev')}</td>
+      <td>${fmtVal(l.rev, 'currency-full')}<div class="tt-rc-sub">${grossBase ? fmtVal((l.rev || 0) / grossBase, 'percent') + ' of gross sales' : ''}</div>${rcChg(l, 'rev')}</td>
       <td>${l.cost === null || l.cost === undefined ? dash(l.name === 'Organic' ? 'Organic sales have no direct TikTok cost' : 'No cost figures for this period') : fmtVal(l.cost, 'currency-full')}<div class="tt-rc-sub">${l.costSub || ''}</div>${l.cost === null || l.cost === undefined ? '' : rcChg(l, 'cost')}</td>
       <td>${l.cost ? fmtVal(l.rev / l.cost, 'ratio') + rcChg(l, 'roas') : dash(l.name === 'Organic' ? 'No cost, so no ROAS' : 'No cost for this period')}</td>
       <td>${typeof l.orders === 'number' && l.orders > 0 ? fmtVal(Math.round(l.orders), 'number') + (l.ordersEst ? '<div class="tt-rc-sub">est.</div>' : '') : dash(l.ordersWhy || 'No order count for this source')}</td>
