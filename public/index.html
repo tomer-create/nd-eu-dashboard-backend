@@ -7904,9 +7904,8 @@ function discountView(md) {
   if (sb) sb.discount_value = sb.items.reduce((s, i) => s + num(i.discount_value), 0);
   total.discount_value = buckets.reduce((s, b) => s + num(b.discount_value), 0);
   // 2026-11-30 (Tomer: every line keeps its real value): no scaling. The
-  // Total is Shopify's Discounts (Key Metrics) less the TikTok platform
-  // discounts and free shipping; the difference to the lines above is the
-  // "Reconciliation to Shopify" line.
+  // Goal Tracker's figure is Shopify's Discounts (Key Metrics) less the TikTok
+  // platform discounts and free shipping (not shown in the breakdown table).
   const shopifyTotal = typeof md.discounts_total_abs === 'number' ? md.discounts_total_abs - (platform ? num(platform.discount_value) : 0) - fsValue : null;
   let reconciliation = null;
   if (shopifyTotal !== null) {
