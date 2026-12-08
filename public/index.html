@@ -239,7 +239,7 @@
   .c4-block-name { margin:0; font-size:13px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--text-primary); }
   .c4-block-meta { font-size:11.5px; color:var(--text-muted); }
   .c4-gtiles, .c4-block-all > .c4-tiles { margin-bottom:10px; }
-  .c4-block-all > .c4-tiles { grid-template-columns:repeat(5, minmax(0,1fr)); margin-bottom:8px; }
+  .c4-block-all > .c4-tiles { grid-template-columns:repeat(6, minmax(0,1fr)); margin-bottom:8px; }
   @media (max-width: 1100px) { .c4-block-all > .c4-tiles { grid-template-columns:repeat(3, minmax(0,1fr)); } }
   body.mobile-mode .c4-block-all > .c4-tiles { grid-template-columns:repeat(2, minmax(0,1fr)); }
   table.oc-table .c4-fig { align-items:flex-end; }
@@ -3577,29 +3577,36 @@ function paintTtProfitBox() {
     box.innerHTML = `<div class="tt-note"><span class="tt-loading" aria-hidden="true"></span>Loading TikTok Ads and Affiliate profit…</div>`;
     return;
   }
+  // TikTok Shop transaction fee (2026-12-08, Tomer): added to each row. The
+  // settlement gives one total, so each row takes its share by TikTok Shop
+  // revenue (TikTok Ads and TikTok Affiliates).
   const costOf = (p) => (p.returns || 0) + (p.product || 0) + (p.ship || 0) + (p.spend || 0) + (p.agency || 0);
+  const adsR = f.ads ? f.ads.R || 0 : 0;
+  const affR = f.aff ? f.aff.R || 0 : 0;
+  const shareAds = adsR + affR > 0 ? adsR / (adsR + affR) : 0;
+  const txFee = a.txFee;
   const rows = [];
-  if (f.ads) rows.push({ name: 'TikTok Ads', R: f.ads.R || 0, cost: costOf(f.ads) });
-  if (f.aff) rows.push({ name: 'TikTok Affiliates', R: f.aff.R || 0, cost: a.cost });
+  if (f.ads) rows.push({ name: 'TikTok Ads', R: adsR, base: costOf(f.ads), tx: txFee === null ? null : txFee * shareAds });
+  if (f.aff) rows.push({ name: 'TikTok Affiliates', R: affR, base: a.cost, tx: txFee === null ? null : txFee * (1 - shareAds) });
   if (!rows.length) {
     box.innerHTML = `<div class="tt-note">No channel revenue for TikTok Ads or TikTok Affiliates in this period.</div>`;
     return;
   }
-  rows.forEach((r) => { r.profit = r.cost === null ? null : r.R - r.cost; });
+  rows.forEach((r) => { r.cost = r.base === null || r.tx === null ? null : r.base + r.tx; r.profit = r.cost === null ? null : r.R - r.cost; });
   const sumOrNull = (k) => rows.some((r) => r[k] === null) ? null : rows.reduce((t, r) => t + r[k], 0);
-  const tot = { R: rows.reduce((t, r) => t + r.R, 0), cost: sumOrNull('cost'), profit: sumOrNull('profit') };
+  const tot = { R: rows.reduce((t, r) => t + r.R, 0), tx: sumOrNull('tx'), cost: sumOrNull('cost'), profit: sumOrNull('profit') };
   const money = (v) => v === null ? '—' : fmtVal(v, 'currency-full');
   const marg = (pr, R) => pr === null || !R ? '—' : fmtVal(pr / R, 'percent');
-  const body = rows.map((r) => `<tr><td>${r.name}</td><td>${money(r.R)}</td><td>${money(r.cost)}</td><td>${money(r.profit)}</td><td>${marg(r.profit, r.R)}</td></tr>`).join('');
+  const body = rows.map((r) => `<tr><td>${r.name}</td><td>${money(r.R)}</td><td>${money(r.tx)}</td><td>${money(r.cost)}</td><td>${money(r.profit)}</td><td>${marg(r.profit, r.R)}</td></tr>`).join('');
   box.innerHTML = `
     <table class="dtable tt-rc-table tt-profit-table">
-      <thead><tr><th style="text-align:left">Source</th><th>Revenue</th><th>Costs</th><th>Profit</th><th>Margin</th></tr></thead>
+      <thead><tr><th style="text-align:left">Source</th><th>Revenue</th><th>TikTok Shop transaction fee</th><th>Costs</th><th>Profit</th><th>Margin</th></tr></thead>
       <tbody>
         ${body}
-        <tr class="total-row"><td>Combined</td><td>${money(tot.R)}</td><td>${money(tot.cost)}</td><td>${money(tot.profit)}</td><td>${marg(tot.profit, tot.R)}</td></tr>
+        <tr class="total-row"><td>Combined</td><td>${money(tot.R)}</td><td>${money(tot.tx)}</td><td>${money(tot.cost)}</td><td>${money(tot.profit)}</td><td>${marg(tot.profit, tot.R)}</td></tr>
       </tbody>
     </table>
-    <div class="tt-note">TikTok Ads costs: refunds, product cost (20% of gross revenue), shipping &amp; fulfilment, ad spend and the 9% PPC agency fee (the Section 4 channel figures).${a.cost === null ? ' TikTok Affiliates costs aren’t fully loaded yet.' : ' TikTok Affiliates costs: affiliate commission + samples (TikTok Gifting) + TikTok Shop transaction fee + seller discounts (ND pays), the same lines as the TikTok costs table.'} Margin = profit ÷ revenue.</div>`;
+    <div class="tt-note">TikTok Shop transaction fee: TikTok's settlement charge for the period, split between the two rows by their share of TikTok Shop revenue (the settlement doesn't give it per channel).${txFee === null ? ' The settlement isn’t loaded yet, so the costs wait for it.' : ''} TikTok Ads costs: refunds, product cost (20% of gross revenue), shipping &amp; fulfilment, ad spend and the 9% PPC agency fee (the Section 4 channel figures). TikTok Affiliates costs: affiliate commission + samples (TikTok Gifting), the same lines as the TikTok costs table. Margin = profit ÷ revenue.</div>`;
 }
 // opts.dry (2026-10-21): work out the figures only and return the Affiliate
 // line's Avg order — used by Section 4's TikTok Affiliates row
@@ -4588,9 +4595,10 @@ function renderTikTokShop(monthData, opts = {}) {
   const apBtnB = el.querySelector('#tt-bundles-more');
   if (apBtnB) apBtnB.addEventListener('click', () => { ttProductsOpen[apKey + '|bundles'] = !apOpenB; renderTikTokShop(getMonthData()); });
   {
-    const parts = [commission, samples, txCur ? txCur.v : null];
+    const parts = [commission, samples];
     const cost = parts.every((v) => typeof v === 'number') ? parts.reduce((t, v) => t + v, 0) : null;
-    ttAffCostFeed = { view: state.site + '|' + state.month, cost };
+    // The transaction fee is split between TikTok Ads and TikTok Affiliates in paintTtProfitBox.
+    ttAffCostFeed = { view: state.site + '|' + state.month, cost, txFee: txCur ? txCur.v : null };
   }
   paintTtProfitBox();
   if (typeof applyMobileTableLabels === 'function') applyMobileTableLabels(el);
@@ -5867,48 +5875,8 @@ function renderChannels(monthData) {
     ${tile('Overall ROAS', totRoas !== null ? fmtVal(totRoas, 'ratio') : '—', tileChips('roas', 'roas'), roasTile(totRoas, totRoasGoal))}
     ${tile('Top revenue channel', top ? c4Name(top.label) : '—', null, `<div class="pbar-pct c4-tile-sub">${top ? `${fmtVal(top.revenue_actual, 'currency-full')} · ${fmtVal(top.revenue_ratio, 'percent')} of sales${top.roas ? ' · ' + fmtVal(top.roas, 'ratio') + ' ROAS' : ''}` : 'No channel revenue yet'}</div>`)}
     ${tile('Avg order', storeAov !== null ? fmtVal(storeAov, 'currency-cents') : '—', c4Chip(aovKpi ? (mode === 'yoy' ? aovKpi.yoy : aovKpi.mom) : null, 'revenue', false, 'No comparison for AOV'), `<div class="pbar-pct c4-tile-sub" title="Shopify's AOV: (Gross Sales − Discounts) ÷ orders">Shopify AOV${ordersN !== null ? ` · ${fmtVal(ordersN, 'number')} orders` : ''} (same as Key Metrics)</div>`)}
+    ${tile('Number of orders', ordersN !== null ? fmtVal(ordersN, 'number') : '—', c4Chip(ordersK ? (mode === 'yoy' ? ordersK.yoy : ordersK.mom) : null, 'revenue', false, 'No comparison for orders'), `<div class="pbar-pct c4-tile-sub" title="Shopify's orders: the Number of Orders in Key Metrics">Shopify orders (same as Key Metrics)</div>`)}
   </div>`;
-
-  // Profit from channels vs the dashboard's Profit (Key Metrics): what the
-  // channels make after their own costs, the costs not tied to any channel
-  // (and the gaps between these estimates and the books), and Profit. The
-  // TikTok Ads / TikTok Affiliates overlap is in both rows, so its profit
-  // before spend is taken off once.
-  let recon = '';
-  {
-    const allPf = pfSum(grouped.flatMap(g => chsByKey[g.key].map(ch => ch.pf)));
-    const profitKpi = kpiAct('Profit');
-    if (allPf) {
-      const ttRet = pfRetFor('TikTok Affiliates');
-      const ovlProfit = c4Ovl > 0.5 ? c4Ovl * (1 - (ttRet ? ttRet.r : 0) - PF_PRODUCT_COST) - (pfAov ? c4Ovl / pfAov * pfPerOrder : 0) : 0;
-      const chProfit = allPf.profit - ovlProfit;
-      const chRev = allPf.R - c4Ovl;
-      const diff = profitKpi !== null ? profitKpi - chProfit : null;
-      // Fixed costs: the Other Costs lines no channel is charged with (not
-      // product cost, shipping / boxes / pick & pack, or the PPC agency fee —
-      // except ND.IL's fixed fee); the rest is the estimate / attribution gap.
-      let parts = null;
-      if (diff !== null) {
-        const fixed = pfCostLines(/./).filter(o => !(/product|cogs|shipping|^boxes$|pick/i.test(o.label) || (state.site !== 'il' && /^PPC Agency Fee$/i.test(o.label)))).reduce((t, o) => t + o.actual, 0);
-        parts = { fixed, rest: -diff - fixed };
-      }
-      const partsHtml = parts ? `<div class="c4-recon-parts">
-          <span><b>${pfMoney(-parts.fixed)}</b> costs no channel is charged with (Other Costs: TikTok gifting, tools, development, SEO, customer service, Shopify apps, PR boxes, gratis…)</span>
-          <span><b>${pfMoney(-parts.rest)}</b> the gap between the channels’ figures and the books: revenue the channels claim beyond the store’s sales (their own attribution overlaps — impact.com, Snapchat, Pinterest and TikTok report their own conversions), discounts outside channel revenue (incl. TikTok-funded ones), the P&amp;L sheet’s marketing costs vs the spend here, and returns vs Shopify’s</span>
-        </div>` : '';
-      const reconWhy = 'Dashboard Profit − the channels’ profit: costs no single channel causes, plus the gap between the channels’ own figures and the books';
-      recon = `<div class="c4-recon" aria-label="Profit from channels and the dashboard’s Profit">
-        <div class="c4-recon-item"><span class="c4-recon-lbl">Profit from channels</span><span class="c4-recon-val">${pfMoney(chProfit)}</span><span class="c4-recon-sub">${fmtVal(chRev ? chProfit / chRev : null, 'percent')} of the channels’ revenue, after refunds, product cost, shipping and ad spend</span></div>
-        ${diff !== null ? `<span class="c4-recon-op" aria-hidden="true">${diff < 0 ? '−' : '+'}</span>
-        <div class="c4-recon-item" title="${reconWhy}"><span class="c4-recon-lbl">Costs not tied to a channel &amp; other differences</span><span class="c4-recon-val">${fmtVal(Math.abs(diff), 'currency-full')}</span><span class="c4-recon-sub">Made up of the two lines below</span></div>
-        <span class="c4-recon-op" aria-hidden="true">=</span>
-        <div class="c4-recon-item"><span class="c4-recon-lbl">Profit</span><span class="c4-recon-val">${pfMoney(profitKpi)}</span><span class="c4-recon-sub">As in Key Metrics (Net Sales − the P&amp;L sheet’s Total Cost)</span></div>` : ''}
-        ${partsHtml}
-      </div>`;
-    } else if (chgLoading) {
-      recon = '<div class="c4-recon c4-recon-wait">Working out profit by channel…</div>';
-    }
-  }
 
   // Compare switch + what the changes compare with.
   const prevBtnLabel = 'vs last ' + periodWord;
@@ -5955,7 +5923,6 @@ function renderChannels(monthData) {
     <section class="c4-block c4-block-all">
       <div class="c4-block-head"><h3 class="c4-block-name">All channels</h3><span class="c4-block-meta">Every channel below together</span></div>
       ${tiles}
-      ${recon}
     </section>
     ${groupBlocks}
   </div>
