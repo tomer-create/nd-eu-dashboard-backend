@@ -5471,9 +5471,11 @@ function renderChannels(monthData) {
     : ch.ttAff ? (ch.ttAffWhy || 'No TikTok affiliate order data for this period')
     : ch.attentive ? (ch.attMissing ? 'Triple Whale Attentive data didn’t load — try Sync' : 'No orders from this Attentive channel in Triple Whale for this period')
     : 'No order count for this channel';
+  // Avg order = revenue ÷ the orders shown (scaled), where the channel has a count.
+  const aovShownOf = (ch) => { const o = c4OrdersOf(ch); return ch.aovOrders > 0 && ch.aovRev && o && o.n > 0 ? ch.aovRev / o.n : ch.aov; };
   const aovCell = (ch, collabs) => ch.loading ? '<span class="c4-dim">…</span>'
-    : (ch.aov !== null && ch.aov !== undefined
-      ? (ch.attCombined ? `<span class="c4-att-comb" title="${attCombinedWhy(ch)}">${fmtVal(ch.aov, 'currency-full')}*</span>` : fmtVal(ch.aov, 'currency-full'))
+    : (aovShownOf(ch) !== null && aovShownOf(ch) !== undefined
+      ? (ch.attCombined ? `<span class="c4-att-comb" title="${attCombinedWhy(ch)}">${fmtVal(aovShownOf(ch), 'currency-full')}*</span>` : fmtVal(aovShownOf(ch), 'currency-full'))
       : `<span class="c4-dim" title="${aovBlankWhy(ch, collabs)}">—</span>`);
   // A group's change: each channel's figure and its implied prior
   // (figure ÷ (1 + change)) added up over the channels that have that
@@ -5520,7 +5522,7 @@ function renderChannels(monthData) {
   // Orders per channel (2026-11-18, Tomer: "add number of orders on each
   // channel"): the attributed orders behind Avg order; channels without an
   // order count show revenue ÷ AOV, marked ≈.
-  const c4OrdRaw = (ch) => ch.aovOrders > 0 ? { n: ch.aovOrders, est: false } : (ch.pf && ch.pf.orders > 0 ? { n: ch.pf.orders, est: true } : null);
+  const c4OrdRaw = (ch) => ch.aovOrders > 0 ? { n: ch.aovOrders, est: false } : (ch.estOrdersRaw > 0 ? { n: ch.estOrdersRaw, est: true } : null);
   // Orders can't add up above Shopify's order count (Key Metrics): the channels'
   // attributed counts overlap, so when they add up to more, every count is
   // scaled by the same share (largest remainder) so the channels total exactly
@@ -5695,10 +5697,14 @@ function renderChannels(monthData) {
     const net = Math.max(0, R - returns);
     const product = R * PF_PRODUCT_COST;
     const estOrders = !(ch.aovOrders > 0);
-    const orders = estOrders ? (pfAov ? R / pfAov : 0) : ch.aovOrders;
+    // Orders as shown in the Orders column (scaled to Shopify's total).
+    const shownOrd = c4OrdersOf(ch);
+    const orders = shownOrd ? shownOrd.n : 0;
+    const rawOrd = c4OrdRaw(ch);
+    const ordScale = shownOrd && rawOrd && rawOrd.n > 0 ? shownOrd.n / rawOrd.n : 1;
     // 2026-11-30 (Tomer: shipping on the full number of orders without the $0
     // ones): TikTok Ads ships the orders with a revenue above zero (Pixel Orders).
-    const shipOrders = state.site === 'com' && c.label === 'TikTok Ads' && c.orders_with_amount > 0 ? c.orders_with_amount : orders;
+    const shipOrders = state.site === 'com' && c.label === 'TikTok Ads' && c.orders_with_amount > 0 ? c.orders_with_amount * ordScale : orders;
     const usShare = pfTikTokUs(c.label) ? 1 : pfUsSplit ? pfUsShare(pfChannelRf(c.label)) : null;
     const shipPerOrder = usShare === null ? pfShipPer : usShare * PF_TIKTOK_SHIP_US + (1 - usShare) * pfSwapPer;
     const shipping = shipOrders * shipPerOrder, fulfil = orders * pfFulfilPer;
@@ -5709,6 +5715,9 @@ function renderChannels(monthData) {
     // gross = R so the totals / reconciliation below read the same field.
     return { R, gross: R, returns, ret, net, product, orders, shipOrders, estOrders, usShare, ship, shipping, fulfil, spend, agency, profit, margin: R ? profit / R : null };
   };
+  // Estimated orders before scaling (revenue ÷ the store's AOV), so the scaled
+  // counts can be read without going through each channel's profit figures.
+  grouped.forEach(g => { g.chans.forEach((c, j) => { chsByKey[g.key][j].estOrdersRaw = pfAov ? (c.revenue_actual || 0) / pfAov : 0; }); });
   grouped.forEach(g => { g.chans.forEach((c, j) => { chsByKey[g.key][j].pf = pfCalc(c, chsByKey[g.key][j]); }); });
   // TikTok Shop's Profitability box (2026-11-30, Tomer: combine TikTok Ads and
   // TikTok Affiliate into one profitability box): the profit figures of these
@@ -5774,7 +5783,7 @@ function renderChannels(monthData) {
     const rvG = g.chans.reduce((t, c) => t + (c.revenue_goal || 0), 0);
     const share = g.chans.reduce((t, c) => t + (c.revenue_ratio || 0), 0);
     const ofGroup = !!C4_SHARE_OF_GROUP[g.key];
-    const aRev = chs.reduce((t, ch) => t + (ch.aovOrders ? ch.aovRev : 0), 0), aOrd = chs.reduce((t, ch) => t + (ch.aovOrders || 0), 0);
+    const aRev = chs.reduce((t, ch) => t + (ch.aovOrders ? ch.aovRev : 0), 0), aOrd = chs.reduce((t, ch) => t + (ch.aovOrders ? ((c4OrdersOf(ch) || {}).n || 0) : 0), 0);
     const gch = groupChanges(g.chans, chs);
     const gpf = pfSum(chs.map(ch => ch.pf));
     gch.aov = aOrd ? aRev / aOrd : null;
@@ -5785,7 +5794,8 @@ function renderChannels(monthData) {
     const open = !oneLine && !!c4Open[g.key];
     const aovWhy = `Revenue ÷ orders of the ${withAov} channel${withAov === 1 ? '' : 's'} here with an order count`;
     // Organic: one line — Revenue and Avg order value only (no spend / ROAS).
-    const orgAov = !chgLoading && orgTw && orgTw.orders ? orgTw.revenue / orgTw.orders : null;
+    const orgShownOrd = chsByKey[g.key].reduce((t, ch) => t + ((c4OrdersOf(ch) || {}).n || 0), 0);
+    const orgAov = !chgLoading && orgTw && orgTw.revenue && orgShownOrd ? orgTw.revenue / orgShownOrd : null;
     // Organic's profit: a tile, and its costs in a panel under the tiles.
     const orgPf = oneLine && chs[0] ? chs[0].pf : null;
     const orgPfId = oneLine && g.chans[0] ? pfId(g.key, g.chans[0].label) : '';
@@ -5873,7 +5883,7 @@ function renderChannels(monthData) {
       spend: [ch3(py, 'spend'), ch3(pp, 'spend')],
       revenue: [ch3(py, 'revenue'), ch3(pp, 'revenue')],
       roas: [ch3(py, 'roas'), ch3(pp, 'roas')],
-      aov: tc && tc.orders ? tc.revenue / tc.orders : null,
+      aov: tc && tc.orders ? tc.revenue / (shopOrders !== null ? shopOrders : tc.orders) : null,
       aovOrders: tc ? tc.orders : 0,
     };
   }
