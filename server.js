@@ -255,8 +255,11 @@ async function buildDataResponse({ site, start, end, compare }) {
     err.status = 400;
     throw err;
   }
-  const storeToday = storeTodayISO(site);
-  if (end > storeToday && start < storeToday) end = storeToday;
+  // 2026-12-10 (Tomer: "all the data you are pulling from triple whale ...
+  // including the current day"): the open period runs through TODAY in the
+  // store's time zone, so `end` (exclusive) may be tomorrow.
+  const storeTomorrow = plusOneDayISO(storeTodayISO(site));
+  if (end > storeTomorrow && start < storeTomorrow) end = storeTomorrow;
 
   const wantYoy = compare.includes('yoy');
   const wantMom = compare.includes('mom');
@@ -2669,11 +2672,11 @@ async function warmOpenMonthOnce(reason) {
   try {
     const { date } = jerusalemNow();
     const start = date.slice(0, 8) + '01';
-    // The page asks for end = today (by the viewer's own date), so the open
-    // month runs through yesterday (2026-11-30, Tomer). Jerusalem's today is
+    // The page asks for end = tomorrow (by the viewer's own date, end-exclusive),
+    // so the open month runs through today (2026-12-10, Tomer). Jerusalem's today is
     // what the team sees; a viewer in another time zone is served from the
     // stored copy of the same site/start/compare (src/month-cache.js).
-    const end = date;
+    const end = addDaysISO(date, 1);
     for (const site of VALID_SITES) {
       try {
         await getWithMonthCache(
