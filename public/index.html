@@ -981,7 +981,7 @@ function monthDateRange(month, isCurrent) {
     // after local midnight on the 1st in Israel. The backend also clamps
     // `end` to tomorrow in each store's own time zone.
     const now = new Date();
-    end = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+    end = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + 1));
     if (end <= start) end = new Date(start.getTime() + 86400000);
   } else {
     end = new Date(Date.UTC(2026, mi + 1, 1));
@@ -6168,14 +6168,14 @@ function yotpoDateRange(month) {
     const start = isoDate(new Date(Date.UTC(2026, MONTH_INDEX[ms[0]], 1)));
     if (isQuarterInProgress(month)) {
       const now = new Date();
-      return { start, end: isoDate(new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()))) };
+      return { start, end: isoDate(new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + 1))) };
     }
     return { start, end: isoDate(new Date(Date.UTC(2026, MONTH_INDEX[ms[2]] + 1, 1))) };
   }
   if (month === 'YTD') {
     const start = isoDate(new Date(Date.UTC(2026, 0, 1)));
     const now = new Date();
-    const end = isoDate(new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())));
+    const end = isoDate(new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + 1)));
     return { start, end };
   }
   const isCurrent = DATA.sites.com.months[month] ? DATA.sites.com.months[month].is_current : false;
