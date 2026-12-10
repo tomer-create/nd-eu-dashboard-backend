@@ -7490,10 +7490,9 @@ function renderHeadline(dCur, dLy) {
   // costs and orders would otherwise read 0 / −$950 for a moment).
   const isAwaiting = (k) => !k || k.no_data || (k.actual === 0 && k.yoy === -1);
   const monthAwaiting = isAwaiting(kpis.find(x => x.label === 'Gross Sales'));
-  // Today is still filling up, so the trend stops at yesterday (the number
-  // above still includes today).
-  const today = isoDate(new Date(Date.UTC(new Date().getFullYear(), new Date().getMonth(), new Date().getDate())));
-  const curRows = haveDaily ? dCur.filter(x => x.period < today) : [];
+  // 2026-12-10 (Tomer: all Triple Whale and Shopify data month to date): the
+  // trend runs through today, like the number above it.
+  const curRows = haveDaily ? dCur : [];
   const cards = HEADLINE.map((h, idx) => {
     const k = kpis.find(x => x.label === h.label);
     const awaiting = monthAwaiting || isAwaiting(k);
