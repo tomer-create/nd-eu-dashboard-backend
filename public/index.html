@@ -5489,7 +5489,9 @@ function renderChannels(monthData) {
     : ch.attentive ? (ch.attMissing ? 'Triple Whale Attentive data didn’t load — try Sync' : 'No orders from this Attentive channel in Triple Whale for this period')
     : 'No order count for this channel';
   // Avg order = revenue ÷ the orders shown (scaled), where the channel has a count.
-  const aovShownOf = (ch) => { const o = c4OrdersOf(ch); return ch.aovOrders > 0 && ch.aovRev && o && o.n > 0 ? ch.aovRev / o.n : ch.aov; };
+  // TikTok Affiliates (aovFixed): its Avg order is the Affiliate line's AOV from the TikTok Shop
+  // section as is (2026-12-10: it was revenue from TikTok's own order count ÷ the scaled count, $247).
+  const aovShownOf = (ch) => { if (ch.aovFixed && typeof ch.aov === 'number') return ch.aov; const o = c4OrdersOf(ch); return ch.aovOrders > 0 && ch.aovRev && o && o.n > 0 ? ch.aovRev / o.n : ch.aov; };
   const aovCell = (ch, collabs) => ch.loading ? '<span class="c4-dim">…</span>'
     : (aovShownOf(ch) !== null && aovShownOf(ch) !== undefined
       ? (ch.attCombined ? `<span class="c4-att-comb" title="${attCombinedWhy(ch)}">${fmtVal(aovShownOf(ch), 'currency-full')}*</span>` : fmtVal(aovShownOf(ch), 'currency-full'))
@@ -5615,7 +5617,7 @@ function renderChannels(monthData) {
     if (c.label !== 'TikTok Affiliates') return;
     const ch = chsByKey[g.key][j];
     ch.aovOrders = ttAff.orders;
-    if (typeof ttAff.aov === 'number') { ch.aov = ttAff.aov; ch.aovRev = ttAff.aov * ttAff.orders; }
+    if (typeof ttAff.aov === 'number') { ch.aov = ttAff.aov; ch.aovRev = ttAff.aov * ttAff.orders; ch.aovFixed = true; }
   }));
   // ---- Profitability by channel (2026-11-16, Tomer: "add new matrix
   // profitability ... all the orders that came from Meta channel after all
@@ -5809,7 +5811,7 @@ function renderChannels(monthData) {
     const rvG = g.chans.reduce((t, c) => t + (c.revenue_goal || 0), 0);
     const share = g.chans.reduce((t, c) => t + (c.revenue_ratio || 0), 0);
     const ofGroup = !!C4_SHARE_OF_GROUP[g.key];
-    const aRev = chs.reduce((t, ch) => t + (ch.aovOrders ? ch.aovRev : 0), 0), aOrd = chs.reduce((t, ch) => t + (ch.aovOrders ? ((c4OrdersOf(ch) || {}).n || 0) : 0), 0);
+    const aRev = chs.reduce((t, ch) => t + (ch.aovOrders ? (ch.aovFixed && typeof ch.aov === 'number' ? ch.aov * ((c4OrdersOf(ch) || {}).n || 0) : ch.aovRev) : 0), 0), aOrd = chs.reduce((t, ch) => t + (ch.aovOrders ? ((c4OrdersOf(ch) || {}).n || 0) : 0), 0);
     const gch = groupChanges(g.chans, chs);
     const gpf = pfSum(chs.map(ch => ch.pf));
     gch.aov = aOrd ? aRev / aOrd : null;
