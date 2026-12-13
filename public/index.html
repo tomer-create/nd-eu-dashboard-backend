@@ -603,6 +603,13 @@
     font-weight: 500; font-size: 12px; color: var(--text-secondary); }
   body.mobile-mode table.dtable tr.no-data-row td:first-child { border-bottom: none; margin-bottom: 4px; padding-bottom: 4px; }
   body.mobile-mode .cell-figs { align-items: flex-end; }
+  .tt-pf-name{display:flex;align-items:center;gap:6px}
+  .tt-pf-plus,.tt-pf-costbtn{font:inherit;color:inherit;background:transparent;border:1px solid var(--text-muted,#888);border-radius:6px;cursor:pointer;line-height:1.4}
+  .tt-pf-plus{padding:0 7px}
+  .tt-pf-costbtn{padding:2px 8px;white-space:nowrap}
+  .tt-pf-explain{margin-top:6px;font-size:12px;color:var(--text-muted,#888);max-width:46ch;line-height:1.5;text-align:left}
+  .tt-pf-cbreak{margin-top:6px;font-size:12px;text-align:left;min-width:240px}
+  .tt-pf-cline{display:flex;justify-content:space-between;gap:12px;padding:2px 0}
 </style>
 </head>
 <body>
@@ -3573,6 +3580,8 @@ const ttMktOrdersOf = (k, fb) => { const m = ttMktOrders; return m && m.view ===
 // + samples (TikTok Gifting) + TikTok Shop transaction fee + seller discounts
 // (ND pays) — the same lines as the TikTok costs table. Set by renderTikTokShop.
 let ttAffCostFeed = null;
+// Open state of the profitability box's "+" explanations and cost breakdowns (kept across repaints).
+let ttPfOpen = {};
 function paintTtProfitBox() {
   const box = document.getElementById('tt-profit-box');
   if (!box) return;
@@ -3583,26 +3592,41 @@ function paintTtProfitBox() {
     box.innerHTML = `<div class="tt-note"><span class="tt-loading" aria-hidden="true"></span>Loading TikTok Ads and Affiliate profit…</div>`;
     return;
   }
-  // TikTok Shop transaction fee (2026-12-08, Tomer): added to each row. The
-  // settlement gives one total, so each row takes its share by TikTok Shop
-  // revenue (TikTok Ads and TikTok Affiliates).
+  // The TikTok Shop transaction fee is one settlement total for both rows; each takes its share by revenue (2026-12-13, Tomer: split, not repeated).
   const costOf = (p) => (p.returns || 0) + (p.product || 0) + (p.ship || 0) + (p.spend || 0) + (p.agency || 0);
   const adsR = f.ads ? f.ads.R || 0 : 0;
   const affR = f.aff ? f.aff.R || 0 : 0;
-  const txFee = a.txFee;
+  const shareOf = (R) => (adsR + affR > 0 ? R / (adsR + affR) : 0);
   const rows = [];
-  if (f.ads) rows.push({ name: 'TikTok Ads', R: adsR, base: costOf(f.ads), tx: txFee, ad: a.adFee });
-  if (f.aff) rows.push({ name: 'TikTok Affiliates', R: affR, base: a.cost, tx: txFee, ad: 0 });
+  if (f.ads) rows.push({ key: 'ads', name: 'TikTok Ads', R: adsR, base: costOf(f.ads), ad: a.adFee,
+    parts: [['Refunds', f.ads.returns], ['Product cost (20% of gross revenue)', f.ads.product], ['Shipping & fulfilment', f.ads.ship], ['TikTok Ads spend', f.ads.spend], ['PPC agency fee (9% of ad spend)', f.ads.agency]],
+    expl: 'Revenue: Triple Whale’s TikTok Ads conversion value, the same figure as the TikTok Ads row above. Costs: refunds, product cost, shipping & fulfilment, TikTok Ads spend and the PPC agency fee, plus this row’s share of the transaction fee and the TikTok platform fees (smart promotion fee and GMV Max ad fee, TikTok’s campaign fees for TikTok Ads).' });
+  if (f.aff) rows.push({ key: 'aff', name: 'TikTok Affiliates', R: affR, base: a.cost, ad: 0,
+    parts: [['Affiliate commission (TikTok settlement)', a.parts ? a.parts.commission : null], ['Samples (TikTok Gifting)', a.parts ? a.parts.samples : null]],
+    expl: 'Revenue: Triple Whale’s TikTok Affiliates revenue (creator-attributed GMV, before the orders TikTok Ads also claims are taken out). Costs: affiliate commission and samples (TikTok Gifting), plus this row’s share of the transaction fee. Sample shipping is in the TikTok costs table but not in this box.' });
   if (!rows.length) {
     box.innerHTML = `<div class="tt-note">No channel revenue for TikTok Ads or TikTok Affiliates in this period.</div>`;
     return;
   }
-  rows.forEach((r) => { r.cost = r.base === null || r.tx === null || r.ad === null || r.ad === undefined ? null : r.base + r.tx + r.ad; r.profit = r.cost === null ? null : r.R - r.cost; });
+  rows.forEach((r) => {
+    r.tx = a.txFee === null || a.txFee === undefined ? null : a.txFee * shareOf(r.R);
+    r.cost = r.base === null || r.tx === null || r.ad === null || r.ad === undefined ? null : r.base + r.tx + r.ad;
+    r.profit = r.cost === null ? null : r.R - r.cost;
+  });
   const sumOrNull = (k) => rows.some((r) => r[k] === null || r[k] === undefined) ? null : rows.reduce((t, r) => t + r[k], 0);
   const tot = { R: rows.reduce((t, r) => t + r.R, 0), tx: sumOrNull('tx'), ad: sumOrNull('ad'), cost: sumOrNull('cost'), profit: sumOrNull('profit') };
   const money = (v) => v === null ? '—' : fmtVal(v, 'currency-full');
   const marg = (pr, R) => pr === null || !R ? '—' : fmtVal(pr / R, 'percent');
-  const body = rows.map((r) => `<tr><td>${r.name}</td><td>${money(r.R)}</td><td>${money(r.tx)}</td><td>${money(r.ad)}</td><td>${money(r.cost)}</td><td>${money(r.profit)}</td><td>${marg(r.profit, r.R)}</td></tr>`).join('');
+  const body = rows.map((r) => {
+    const exOpen = !!ttPfOpen[r.key + '-x'], coOpen = !!ttPfOpen[r.key + '-c'];
+    const lines = [...r.parts, ['TikTok Shop transaction fee (this row’s share)', r.tx], ['TikTok platform fees', r.ad]].filter((p) => typeof p[1] === 'number' && Math.abs(p[1]) >= 0.5);
+    const breakdown = lines.map((p) => `<div class="tt-pf-cline"><span>${p[0]}</span><span>${money(p[1])}</span></div>`).join('');
+    return `<tr>
+      <td class="tt-pf-src"><div class="tt-pf-name"><span>${r.name}</span><button type="button" class="tt-pf-plus" data-pf="${r.key}-x" aria-expanded="${exOpen}" aria-label="What is in ${r.name}">${exOpen ? '−' : '+'}</button></div>${exOpen ? `<div class="tt-pf-explain">${r.expl}</div>` : ''}</td>
+      <td>${money(r.R)}</td><td>${money(r.tx)}</td><td>${money(r.ad)}</td>
+      <td><button type="button" class="tt-pf-costbtn" data-pf="${r.key}-c" aria-expanded="${coOpen}">${money(r.cost)} ${coOpen ? '▾' : '▸'}</button>${coOpen ? `<div class="tt-pf-cbreak">${breakdown || '—'}</div>` : ''}</td>
+      <td>${money(r.profit)}</td><td>${marg(r.profit, r.R)}</td></tr>`;
+  }).join('');
   box.innerHTML = `
     <table class="dtable tt-rc-table tt-profit-table">
       <thead><tr><th style="text-align:left">Source</th><th>Revenue</th><th>TikTok Shop transaction fee</th><th>TikTok platform fees</th><th>Costs</th><th>Profit</th><th>Margin</th></tr></thead>
@@ -3611,7 +3635,8 @@ function paintTtProfitBox() {
         <tr class="total-row"><td>Combined</td><td>${money(tot.R)}</td><td>${money(tot.tx)}</td><td>${money(tot.ad)}</td><td>${money(tot.cost)}</td><td>${money(tot.profit)}</td><td>${marg(tot.profit, tot.R)}</td></tr>
       </tbody>
     </table>
-    <div class="tt-note">TikTok Shop transaction fee: TikTok's referral fee from the settlement for the period, applied to each channel. TikTok platform fees: the settlement's smart promotion fee and GMV Max ad fee, which are TikTok Ads' own charges.${txFee === null ? ' The settlement isn’t loaded yet, so the costs wait for it.' : ''} TikTok Ads costs: refunds, product cost (20% of gross revenue), shipping &amp; fulfilment, ad spend and the 9% PPC agency fee (the Section 4 channel figures). TikTok Affiliates costs: affiliate commission + samples (TikTok Gifting), the same lines as the TikTok costs table. Margin = profit ÷ revenue.</div>`;
+    <div class="tt-note">TikTok Shop transaction fee: TikTok’s referral fee from the settlement for the period, split between TikTok Ads and TikTok Affiliates by their revenue. TikTok platform fees: the settlement’s smart promotion fee and GMV Max ad fee, which are TikTok Ads’ campaign fees.${a.txFee === null ? ' The settlement isn’t loaded yet, so the costs wait for it.' : ''} TikTok Ads costs: refunds, product cost (20% of gross revenue), shipping &amp; fulfilment, ad spend and the 9% PPC agency fee (the Section 4 channel figures). TikTok Affiliates costs: affiliate commission + samples (TikTok Gifting). Sample shipping is in the TikTok costs table but not in this box. Margin = profit ÷ revenue.</div>`;
+  box.querySelectorAll('[data-pf]').forEach((btn) => btn.addEventListener('click', () => { const id = btn.dataset.pf; ttPfOpen[id] = !ttPfOpen[id]; paintTtProfitBox(); }));
 }
 // opts.dry (2026-10-21): work out the figures only and return the Affiliate
 // line's Avg order — used by Section 4's TikTok Affiliates row
@@ -4110,15 +4135,16 @@ function renderTikTokShop(monthData, opts = {}) {
   // Triple Whale's full conversion value. The overlap (affiliate orders that
   // TikTok Ads also claims) now comes off the Affiliate row instead, so the
   // three rows still add up to Gross Sales TikTok and Organic is unchanged.
-  const affNet = aff ? (creatorMode ? aff.creator_gmv : Math.max(0, affGmv * kB - overlap)) : null;
-  const ovlShown = creatorMode ? overlap : 0; // the "Counted by both" line
+  // 2026-12-13 (Tomer): the overlap comes off the Affiliate row, so the rows add up to TikTok Shop GMV and Organic is what is left.
+  const affNet = aff ? Math.max(0, (creatorMode ? aff.creator_gmv : affGmv * kB) - overlap) : null;
+  const ovlShown = 0; // the "Counted by both" line stays hidden
   const organicGmv = aff ? Math.max(0, gmvBase - affNet - adsCV + ovlShown) : null; // ≥ 0 by construction; max() only guards rounding
-  const adsShare = grossBase ? adsCV / grossBase : 0;
+  const adsShare = gmvBase ? adsCV / gmvBase : 0; // of gross sales = of GMV
   // Bar: TikTok Ads, Affiliate without the overlap, Organic (= 100%).
-  const affShare = grossBase && aff ? (affNet - ovlShown) / grossBase : 0;
-  const affShareFull = grossBase && aff ? affNet / grossBase : 0;
-  const orgShare = grossBase && aff ? organicGmv / grossBase : 0;
-  const comboShare = grossBase ? Math.max(0, grossBase - adsCV) / grossBase : 0;
+  const affShare = gmvBase && aff ? (affNet - ovlShown) / gmvBase : 0;
+  const affShareFull = gmvBase && aff ? affNet / gmvBase : 0;
+  const orgShare = gmvBase && aff ? organicGmv / gmvBase : 0;
+  const comboShare = gmvBase ? Math.max(0, gmvBase - adsCV) / gmvBase : 0;
   const ch = (key, hib) => { const c = ttChange(tt.yoy ? tt.yoy[key] : null, hib); return `<span class="kpi-yoy ${c.dir}">${c.str === null ? '—' : c.str}</span>`; };
   const chM = (key, hib) => { const c = ttChange(tt.mom ? tt.mom[key] : null, hib); return `<span class="kpi-yoy ${c.dir}">${c.str === null ? '—' : c.str}</span>`; };
   const adsRoas = tt.ads_spend ? adsCV / tt.ads_spend : null;
@@ -4374,7 +4400,7 @@ function renderTikTokShop(monthData, opts = {}) {
       // period still on the old payload shows no change until it's re-pulled.
       if (typeof a.creator_gmv === 'number') {
         const o = ovlCalc(gP, adsCVP, a.creator_gmv, a.creator_with_ads_gmv || 0);
-        affNetP = a.creator_gmv; ovlP = o.v; orgP = Math.max(0, gP - affNetP - adsCVP + ovlP);
+        affNetP = Math.max(0, a.creator_gmv - o.v); ovlP = 0; orgP = Math.max(0, gP - affNetP - adsCVP);
         affOP = a.creator_orders || 0;
       }
     } else if (a && adsCVP !== null) {
@@ -4489,7 +4515,7 @@ function renderTikTokShop(monthData, opts = {}) {
   const dash = (why) => `<span class="c4-dim"${why ? ` title="${why}"` : ''}>—</span>`;
   // Organic = what is left of Gross Sales after TikTok Ads and Affiliate, on the gross-sales basis.
   const srcRev = (n) => ((srcLines.find(x => x.name === n) || {}).rev || 0) * grossK;
-  const remainGross = grossBase - srcRev('TikTok Ads') - srcRev('Affiliate');
+  const remainGross = Math.abs(grossBase - srcRev('TikTok Ads') - srcRev('Affiliate')) < 0.5 ? 0 : grossBase - srcRev('TikTok Ads') - srcRev('Affiliate');
   const comboRow = (l) => l.overlapLine ? `<tr class="tt-ovl-row">
       <td><span class="tt-src-name"><i style="background:transparent;border:1px dashed var(--text-muted)"></i>Counted by both</span><div class="tt-rc-sub">orders in both TikTok Ads and Affiliate — counted once${overlapEstimated ? ' (partly estimated)' : ''}</div></td>
       <td>−${fmtVal(-l.rev, 'currency-full')}<div class="tt-rc-sub">${grossBase ? fmtVal(-l.rev / grossBase, 'percent') + ' of gross sales' : ''}</div></td>
@@ -4517,8 +4543,8 @@ function renderTikTokShop(monthData, opts = {}) {
       </tbody>
     </table>
     <div class="tt-note">Revenue: each source's figure is on TikTok Shop GMV, shown on gross sales (× gross sales ÷ TikTok Shop GMV for the period); TikTok Ads = Triple Whale's TikTok Ads conversion value; ${creatorMode
-      ? `Affiliate = ${aff.creator_src === 'api' ? `TikTok Affiliate Center's Creator-attributed GMV, straight from TikTok (TikTok Shop API: what buyers paid for the creator-attributed items of every affiliate order, incl. the shipping they paid, by order day in GMT-8 like the Affiliate Center).` : `TikTok's creator-attributed GMV estimated from TikTok's order data (TikTok's own figure isn't connected yet): price − seller discount of every order that paid a creator commission, by order day in Pacific time. TikTok counts only the items a creator sold, so this runs a few % above TikTok's.`} Organic = TikTok Shop GMV − TikTok Ads − Affiliate, with the ${fmtVal(overlap,'currency-full')} of affiliate orders TikTok Ads also claims (ads on a creator's content${overlapEstimated ? '; partly estimated so Organic isn’t below $0' : ''}) counted once.`
-      : `Affiliate = the share of TikTok's order data that paid a creator commission, applied to TikTok Shop GMV, less ${fmtVal(overlap,'currency-full')} of affiliate orders TikTok Ads already counts${overlapEstimated ? ' (partly estimated)' : ''}; Organic = TikTok Shop GMV − (Affiliate + TikTok Ads).`} ${creatorMode && overlap > 0.5 ? 'Total = TikTok Shop GMV, the same figure as the GMV tile above (TikTok Ads and Affiliate overlap by the orders both claim).' : 'The lines add up to TikTok Shop GMV — the same figure as the GMV tile above.'} Costs as in “TikTok costs” below, grouped by source — Affiliate = commission + samples (TikTok Gifting) + sample shipping. ROAS = revenue ÷ cost. AOV is on net orders, like the AOV (Net Orders) tile: each line's share of the Net Sales tile ÷ its orders after cancelled and refunded orders (its orders × Net Orders ÷ Orders for the period), so the Total equals that tile. Every line's share = its revenue × Net Sales ÷ TikTok Shop GMV. Orders: TikTok Ads = TikTok's own conversions for its ads; Affiliate = ${creatorMode ? 'the orders that paid a creator commission' : 'affiliate orders in TikTok\'s order data, less the ones TikTok Ads also counts'}; Organic is estimated — Organic GMV ÷ the average order without a creator commission (TikTok counts many affiliate orders as Ads conversions too, so they can't simply be subtracted). YoY / ${mLabel}: same calculation for the comparison period; the Affiliate cost's changes use TikTok's own commission and sample figures for the same days (see “TikTok costs”). The comparison periods use TikTok’s order data for GMV (gross + shipping − product discounts). The TikTok Shop transaction fee covers every order, so it isn't given to a source and isn't in this table (it is in “TikTok costs” and the TikTok ROAS tile).</div>`;
+      ? `Affiliate = ${aff.creator_src === 'api' ? `TikTok Affiliate Center's Creator-attributed GMV, straight from TikTok (TikTok Shop API: what buyers paid for the creator-attributed items of every affiliate order, incl. the shipping they paid, by order day in GMT-8 like the Affiliate Center).` : `TikTok's creator-attributed GMV estimated from TikTok's order data (TikTok's own figure isn't connected yet): price − seller discount of every order that paid a creator commission, by order day in Pacific time. TikTok counts only the items a creator sold, so this runs a few % above TikTok's.`} Organic = TikTok Shop GMV − TikTok Ads − Affiliate. Affiliate is net of the ${fmtVal(overlap,'currency-full')} of affiliate orders TikTok Ads also claims (ads on a creator's content${overlapEstimated ? '; estimated, the smallest figure that fits Gross Sales' : ''}), so each order counts once.`
+      : `Affiliate = the share of TikTok's order data that paid a creator commission, applied to TikTok Shop GMV, less ${fmtVal(overlap,'currency-full')} of affiliate orders TikTok Ads already counts${overlapEstimated ? ' (partly estimated)' : ''}; Organic = TikTok Shop GMV − (Affiliate + TikTok Ads).`} ${creatorMode && overlap > 0.5 ? 'Total = TikTok Shop GMV, the same figure as the GMV tile above. Affiliate is net of the orders both TikTok Ads and Affiliate claim, so the rows add up to it.' : 'The lines add up to TikTok Shop GMV — the same figure as the GMV tile above.'} Costs as in “TikTok costs” below, grouped by source — Affiliate = commission + samples (TikTok Gifting) + sample shipping. ROAS = revenue ÷ cost. AOV is on net orders, like the AOV (Net Orders) tile: each line's share of the Net Sales tile ÷ its orders after cancelled and refunded orders (its orders × Net Orders ÷ Orders for the period), so the Total equals that tile. Every line's share = its revenue × Net Sales ÷ TikTok Shop GMV. Orders: TikTok Ads = TikTok's own conversions for its ads; Affiliate = ${creatorMode ? 'the orders that paid a creator commission' : 'affiliate orders in TikTok\'s order data, less the ones TikTok Ads also counts'}; Organic is estimated — Organic GMV ÷ the average order without a creator commission (TikTok counts many affiliate orders as Ads conversions too, so they can't simply be subtracted). YoY / ${mLabel}: same calculation for the comparison period; the Affiliate cost's changes use TikTok's own commission and sample figures for the same days (see “TikTok costs”). The comparison periods use TikTok’s order data for GMV (gross + shipping − product discounts). The TikTok Shop transaction fee covers every order, so it isn't given to a source and isn't in this table (it is in “TikTok costs” and the TikTok ROAS tile).</div>`;
 
   // Top products
   // YoY / MoM per product (2026-10-08): prior-period sales of the same product
@@ -4610,13 +4636,14 @@ function renderTikTokShop(monthData, opts = {}) {
     // The transaction fee is split between TikTok Ads and TikTok Affiliates in paintTtProfitBox.
     // 2026-12-08 (Tomer): TikTok's ad platform fees (smart promotion + GMV Max) are TikTok Ads' own charges.
     const adFeeLines = (() => { const d = scOk(sc), f = d && d.fees; if (!f || !Array.isArray(f.lines) || !f.statements) return null; return f.lines.filter(l => ['smart_promotion_fee', 'gmv_max_ad_fee'].includes(l.key)).reduce((t, l) => t + (l.amount || 0), 0); })();
-    ttAffCostFeed = { view: state.site + '|' + state.month, cost, txFee: txCur ? txCur.v : null, adFee: adFeeLines };
+    ttAffCostFeed = { view: state.site + '|' + state.month, cost, txFee: txCur ? txCur.v : null, adFee: adFeeLines, parts: { commission: typeof commission === 'number' ? commission : null, samples: typeof samples === 'number' ? samples : null } };
     // The channel table's profit takes the same transaction fee (renderChannels).
     const txView = state.site + '|' + state.month;
     const txPrev = ttTxFeeFeed && ttTxFeeFeed.view === txView ? ttTxFeeFeed.v : undefined;
+    const adPrev = ttTxFeeFeed && ttTxFeeFeed.view === txView ? ttTxFeeFeed.ad : undefined;
     const txNow = txCur ? txCur.v : null;
-    ttTxFeeFeed = { view: txView, v: txNow };
-    if (!opts.dry && state.site === 'com' && txPrev !== txNow) renderChannels(getMonthData());
+    ttTxFeeFeed = { view: txView, v: txNow, ad: adFeeLines };
+    if (!opts.dry && state.site === 'com' && (txPrev !== txNow || adPrev !== adFeeLines)) renderChannels(getMonthData());
   }
   paintTtProfitBox();
   if (typeof applyMobileTableLabels === 'function') applyMobileTableLabels(el);
@@ -5708,6 +5735,8 @@ function renderChannels(monthData) {
   const pfReady = !chgLoading && pfPerOrder !== null;
   // $0 sample orders of this period (TikTok Shop's gifting data) — see ttSampleOrdersFeed.
   const pfSampleOrders = state.site === 'com' && ttSampleOrdersFeed && ttSampleOrdersFeed.view === state.site + '|' + state.month && ttSampleOrdersFeed.orders ? ttSampleOrdersFeed.orders : 0;
+  // TikTok Ads + TikTok Affiliates revenue on this table: the settlement's transaction fee is split by it (2026-12-13, Tomer).
+  const ttTxRevTotal = grouped.flatMap(g => g.chans).filter(c => c.label === 'TikTok Ads' || c.label === 'TikTok Affiliates').reduce((t, c) => t + (c.revenue_actual || 0), 0);
   const pfCalc = (c, ch) => {
     if (!pfReady) return null;
     const R = c.revenue_actual || 0;
@@ -5731,10 +5760,14 @@ function renderChannels(monthData) {
     const spend = c.spend_actual || 0;
     const agency = state.site !== 'il' && PPC_FEE_CHANNELS.includes(c.label) ? spend * PPC_FEE_PCT : 0;
     // TikTok Shop transaction fee, on each TikTok channel (as in the profitability box).
-    const txFee = (c.label === 'TikTok Ads' || c.label === 'TikTok Affiliates') && ttTxFeeFeed && ttTxFeeFeed.view === state.site + '|' + state.month && typeof ttTxFeeFeed.v === 'number' ? ttTxFeeFeed.v : 0;
-    const profit = net - product - ship - spend - agency - txFee;
+    const ttTxView = ttTxFeeFeed && ttTxFeeFeed.view === state.site + '|' + state.month ? ttTxFeeFeed : null;
+    const txShare = (c.label === 'TikTok Ads' || c.label === 'TikTok Affiliates') && ttTxRevTotal > 0 ? R / ttTxRevTotal : 0;
+    const txFee = ttTxView && typeof ttTxView.v === 'number' ? txShare * ttTxView.v : 0;
+    // TikTok platform fees (smart promotion + GMV Max ad fee): TikTok Ads' campaign fees, the same figure as the profitability box.
+    const adFee = c.label === 'TikTok Ads' && ttTxView && typeof ttTxView.ad === 'number' ? ttTxView.ad : 0;
+    const profit = net - product - ship - spend - agency - txFee - adFee;
     // gross = R so the totals / reconciliation below read the same field.
-    return { R, gross: R, returns, ret, net, product, orders, shipOrders, estOrders, usShare, ship, shipping, fulfil, spend, agency, txFee, profit, margin: R ? profit / R : null };
+    return { R, gross: R, returns, ret, net, product, orders, shipOrders, estOrders, usShare, ship, shipping, fulfil, spend, agency, txFee, adFee, profit, margin: R ? profit / R : null };
   };
   // Estimated orders before scaling (revenue ÷ the store's AOV), so the scaled
   // counts can be read without going through each channel's profit figures.
@@ -5793,7 +5826,8 @@ function renderChannels(monthData) {
         : line('', 'Shipping', `${fmtVal(Math.round(pf.orders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''} × ${fmtVal(pfShipPer, 'currency-cents')} per order. Per order = carrier shipping in Other Costs (${pfLinesText(pfShipOnlyLines)} = ${fmtVal(pfShipOnly, 'currency-full')}) ÷ ${fmtVal(pfOrders, 'number')} orders in the period`, pf.shipping, '−'),
       line('', 'Fulfilment', `${fmtVal(Math.round(pf.orders), 'number')} orders${pf.estOrders ? ' (est.: revenue ÷ AOV)' : ''} × ${fmtVal(pfFulfilPer, 'currency-cents')} per order. Per order = boxes + pick &amp; pack in Other Costs (${pfLinesText(pfFulfilLines)} = ${fmtVal(pfFulfil, 'currency-full')}) ÷ ${fmtVal(pfOrders, 'number')} orders in the period`, pf.fulfil, '−'),
       c.plug && !pf.spend ? '' : line('', 'Ad spend', spendHow, pf.spend, '−'),
-      pf.txFee > 0.5 ? line('', 'TikTok Shop transaction fee', 'TikTok’s referral fee from the settlement for the period, applied to each TikTok channel', pf.txFee, '−') : '',
+      pf.txFee > 0.5 ? line('', 'TikTok Shop transaction fee', 'TikTok’s referral fee from the settlement for the period, split between TikTok Ads and Affiliates by their revenue', pf.txFee, '−') : '',
+      pf.adFee > 0.5 ? line('', 'TikTok platform fees', 'Smart promotion fee + GMV Max ad fee from the settlement (TikTok Ads’ campaign fees)', pf.adFee, '−') : '',
       pf.agency > 0.5 ? line('', 'PPC agency fee', `${fmtVal(PPC_FEE_PCT, 'percent')} of the ad spend (spend × 1.09)`, pf.agency, '−') : '',
       `<div class="c4-pf-line is-profit${pf.profit < 0 ? ' is-neg' : ''}"><span class="c4-pf-lbl">Profit</span><span class="c4-pf-val">${pf.profit < -0.5 ? '−' : ''}${fmtVal(Math.abs(pf.profit), 'currency-full')}</span><span class="c4-pf-pct">${pfMargin(pf.margin)}</span></div>`,
     ].join('');
