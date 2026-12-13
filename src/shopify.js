@@ -1009,7 +1009,7 @@ async function fetchSalesSummary(site, startISO, endISOExclusive) {
   untilDate.setUTCDate(untilDate.getUTCDate() - 1);
   const untilISO = untilDate.toISOString().slice(0, 10);
 
-  const shopifyqlQueryString = `FROM sales SHOW gross_sales, discounts, orders, average_order_value SINCE ${startISO} UNTIL ${untilISO}`;
+  const shopifyqlQueryString = `FROM sales SHOW gross_sales, discounts, orders, average_order_value, quantity_ordered SINCE ${startISO} UNTIL ${untilISO}`;
   const gqlQuery = `
     query SalesSummary($q: String!) {
       shopifyqlQuery(query: $q) {
@@ -1036,7 +1036,7 @@ async function fetchSalesSummary(site, startISO, endISOExclusive) {
   // hardcoded key/positional assumption.
   const colNames = (result.tableData.columns || []).map((c) => c.name);
   const rows = result.tableData.rows || [];
-  if (!rows.length) return { gross_sales: 0, discounts_total: 0, orders: 0, average_order_value: null };
+  if (!rows.length) return { gross_sales: 0, discounts_total: 0, orders: 0, average_order_value: null, units_ordered: null };
   const row = rows[0];
   const values = Array.isArray(row) ? row : colNames.map((name) => row[name]);
   const obj = {};
@@ -1048,6 +1048,11 @@ async function fetchSalesSummary(site, startISO, endISOExclusive) {
     // a positive dollar figure, this file's convention throughout.
     discounts_total: Math.abs(Number(obj.discounts) || 0),
     orders: Number(obj.orders) || 0,
+    // Units Sold (2026-12-13 QA): Shopify's report counts voided orders'
+    // units (gross sales, discounts and orders above already include them),
+    // but aggregate() sums only the orders it fetched, which leave voided
+    // ones out — COM Dec 1–13 showed 19,335 units against Shopify's 19,619.
+    units_ordered: obj.quantity_ordered != null && obj.quantity_ordered !== '' && Number.isFinite(Number(obj.quantity_ordered)) ? Number(obj.quantity_ordered) : null,
     // Shopify's own AOV (2026-10-19, Tomer: "you should take Shopify data
     // for AOV") — Shopify defines it as (gross sales − discounts) ÷ orders,
     // i.e. returns are NOT taken off.
