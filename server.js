@@ -931,6 +931,8 @@ function applySalesSummary(aggResult, summary) {
       discounts_total: newDiscountsTotal,
       orders: summary.orders,
       shopify_aov: summary.average_order_value,
+      // Same basis as the figures above: Shopify's report includes voided orders.
+      ...(summary.units_ordered != null && summary.units_ordered > 0 ? { units_sold: summary.units_ordered } : {}),
     },
     discounts: rescaledDiscounts,
     discounts_total_gross: summary.gross_sales,
