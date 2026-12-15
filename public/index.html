@@ -4545,7 +4545,7 @@ function renderTikTokShop(monthData, opts = {}) {
     // the Affiliate in Revenue & costs by source".
     const aovShown = al ? aovNet(al, 'cur') : null;
     return { aov: aovShown, rev: m && m.aov !== null ? al.rev * al.nr : 0, orders: al.orders,
-      gross: al.rev * grossK, yoy: cy.rev ?? null, mom: cm.rev ?? null, partial, api: !!(aff && aff.creator_src === 'api'), overlap: ovlShown || 0, commission: commApi,
+      gross: al.rev * grossK, yoy: cy.rev ?? null, mom: cm.rev ?? null, partial, api: !!(aff && aff.creator_src === 'api'), overlap: ovlShown || 0, commission: commApi, cost: affCost,
       tiktok_orders: aff && aff.creator_src === 'api' && typeof aff.creator_orders === 'number' ? aff.creator_orders : null };
   }
   const sDiscR = storeDiscRate(monthData);
@@ -5345,7 +5345,8 @@ function c4TikTokAffiliatesLive(md) {
   const f = ttAffiliateAovFor();
   if (!f) return md;
   const c0 = md.channels[i];
-  const c = typeof f.commission === 'number' ? Object.assign({}, c0, { spend_actual: f.commission, spend_sheet: c0.spend_actual, spend_source: 'tiktok' }) : c0;
+  const spendF = typeof f.cost === 'number' ? f.cost : f.commission;
+  const c = typeof spendF === 'number' ? Object.assign({}, c0, { spend_actual: spendF, spend_sheet: c0.spend_actual, spend_source: 'tiktok' }) : c0;
   const channels = md.channels.slice();
   if (typeof f.gross !== 'number' || f.partial) {
     if (c === c0) return md;
@@ -5558,8 +5559,8 @@ function renderChannels(monthData) {
         : c.revenue_source === 'mixed' ? 'Triple Whale + P&amp;L sheet · ' + sp : 'P&amp;L sheet' + (c.spend_source === 'attentive' ? ' · spend: Attentive' : '') + ' · Avg order: Triple Whale';
     }
     if (ch.collabs || c.label === 'Collabs Affiliate') return c.spend_est ? 'P&amp;L sheet · spend est. 9% commission (sheet behind) · Avg order: Collabs codes' : 'P&amp;L sheet · Avg order: Collabs codes';
-    if (ch.ttRevLive) return (ch.ttApi ? 'TikTok Affiliate Center' : 'TikTok order data (est.)') + (c.spend_source === 'tiktok' ? ' · spend: TikTok settlement commission' : ' · spend from P&amp;L sheet');
-    if (ch.ttAff && ch.aov !== null) return (c.spend_source === 'tiktok' ? 'P&amp;L sheet · spend: TikTok settlement commission' : 'P&amp;L sheet') + ' · Avg order: TikTok order data';
+    if (ch.ttRevLive) return (ch.ttApi ? 'TikTok Affiliate Center' : 'TikTok order data (est.)') + (c.spend_source === 'tiktok' ? ' · spend: commission + samples + sample shipping (TikTok)' : ' · spend from P&amp;L sheet');
+    if (ch.ttAff && ch.aov !== null) return (c.spend_source === 'tiktok' ? 'P&amp;L sheet · spend: commission + samples + sample shipping (TikTok)' : 'P&amp;L sheet') + ' · Avg order: TikTok order data';
     if (c.plug) return 'Gross sales − all other channels';
     // Before / without the comparison data, fall back to the channels Triple
     // Whale normally supplies (see channels_note).
