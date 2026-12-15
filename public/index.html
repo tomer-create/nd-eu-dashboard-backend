@@ -106,6 +106,12 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   .sync-status { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
   .sync-status.err { color: var(--status-crit); }
+  .sync-progress { display: inline-flex; align-items: center; gap: 8px; }
+  .sync-progress[hidden] { display: none; }
+  .sync-progress-track { width: 140px; height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+  .sync-progress-fill { display: block; height: 100%; width: 0; background: var(--series-1); transition: width 0.3s ease; }
+  .sync-progress-pct { font-size: 11px; color: var(--text-muted); min-width: 34px; font-variant-numeric: tabular-nums; }
+  @media (prefers-reduced-motion: reduce) { .sync-progress-fill { transition: none; } }
   .sync-status.ok { color: var(--status-good); }
   .today-date { font-size: 11.5px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
 
@@ -648,6 +654,10 @@
         <span class="spin"></span><span class="sync-icon">⟳</span> Sync
       </button>
       <span class="sync-status" id="sync-status"></span>
+      <span class="sync-progress" id="sync-progress" hidden>
+        <span class="sync-progress-track" role="progressbar" aria-label="Sync progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="sync-progress-track"><span class="sync-progress-fill" id="sync-progress-fill"></span></span>
+        <span class="sync-progress-pct" id="sync-progress-pct">0%</span>
+      </span>
    </div>
   </div>
 
@@ -3017,6 +3027,21 @@ async function performSync(opts) {
   syncInProgress = true;
   const monthTail = syncTail(months);
   const sites = Object.keys(DATA.sites);
+  // Progress = finished site-month pulls out of all of them (months × sites).
+  const progEl = document.getElementById('sync-progress');
+  const progTrack = document.getElementById('sync-progress-track');
+  const progFill = document.getElementById('sync-progress-fill');
+  const progPct = document.getElementById('sync-progress-pct');
+  const pullsTotal = months.length * sites.length;
+  let pullsDone = 0;
+  const setProgress = (done) => {
+    const pct = pullsTotal ? Math.round(100 * done / pullsTotal) : 0;
+    progFill.style.width = pct + '%';
+    progPct.textContent = pct + '%';
+    progTrack.setAttribute('aria-valuenow', String(pct));
+    progEl.hidden = false;
+  };
+  setProgress(0);
   btn.disabled = true;
   btn.classList.add('syncing');
   statusEl.className = 'sync-status';
@@ -3044,7 +3069,8 @@ async function performSync(opts) {
         // viewing (at most 5 minutes old, or refreshed in the background) —
         // 2026-11-12, so several people opening the dashboard together don't
         // each start the same heavy pulls.
-        return fetchLiveData(site, month, isCurrent, { refresh: !auto && (isCurrentMonth || months.length === 1) });
+        return Promise.resolve(fetchLiveData(site, month, isCurrent, { refresh: !auto && (isCurrentMonth || months.length === 1) }))
+          .finally(() => { pullsDone++; setProgress(pullsDone); });
       }));
       results.forEach((r, i) => {
         const site = sites[i];
@@ -3080,6 +3106,7 @@ async function performSync(opts) {
   } finally {
     btn.disabled = false;
     btn.classList.remove('syncing');
+    progEl.hidden = true;
     syncInProgress = false;
     if (autoSyncPending) { autoSyncPending = false; autoSyncForPeriod(); }
     else if (anyStale && staleRetries < 3 && !staleRetryTimer) {
