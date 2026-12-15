@@ -8836,6 +8836,14 @@ loadPnlGoals();
 // its database (src/month-cache.js), so only the very first pull after a
 // month ends takes the full ~100s; every later page load gets it instantly.
 // Months that are already baked into the snapshot are left untouched.
+function syncProgressShow(done, total) {
+  const pct = total ? Math.round(100 * done / total) : 0;
+  document.getElementById('sync-progress-fill').style.width = pct + '%';
+  document.getElementById('sync-progress-pct').textContent = pct + '%';
+  document.getElementById('sync-progress-track').setAttribute('aria-valuenow', String(pct));
+  document.getElementById('sync-progress').hidden = false;
+}
+function syncProgressHide() { document.getElementById('sync-progress').hidden = true; }
 async function autoFillClosedMonths() {
   const current = DATA.meta.current_month;
   const sites = Object.keys(DATA.sites);
@@ -8847,16 +8855,23 @@ async function autoFillClosedMonths() {
   const names = missing.map(m => DATA.meta.month_full_names[m]).join(', ');
   const setStatus = (cls, text) => { if (!btn.disabled) { statusEl.className = cls; statusEl.textContent = text; } };
   setStatus('sync-status', 'Loading ' + names + ' (closed month) from Shopify… the first load after a month ends can take up to 2 minutes; after that it\'s instant.');
+  // Progress = finished site-month pulls out of the ones this loader makes.
+  const pullsTotal = missing.reduce((n, m) => n + sites.filter(s => !(DATA.sites[s].months[m].has_actual || liveCache[s + '|' + m])).length, 0);
+  let pullsDone = 0;
+  syncProgressShow(0, pullsTotal);
   const failed = [];
   for (const month of missing) {
     const results = await Promise.allSettled(sites.map(site =>
       (DATA.sites[site].months[month].has_actual || liveCache[site + '|' + month])
         ? Promise.resolve(null)
-        : fetchLiveData(site, month, false).then(data => { liveCache[site + '|' + month] = { data, fetchedAt: new Date() }; })
+        : fetchLiveData(site, month, false)
+            .then(data => { liveCache[site + '|' + month] = { data, fetchedAt: new Date() }; })
+            .finally(() => { pullsDone++; syncProgressShow(pullsDone, pullsTotal); })
     ));
     results.forEach((r, i) => { if (r.status === 'rejected') failed.push(siteMeta(sites[i]).name + ' ' + DATA.meta.month_full_names[month]); });
     render();
   }
+  syncProgressHide();
   if (failed.length) setStatus('sync-status err', 'Couldn\'t load closed-month data for: ' + failed.join('; ') + '. Select that month and click Sync to retry.');
   else setStatus('sync-status ok', 'Loaded ' + names + ' (closed month) for all sites at ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }));
 }
