@@ -3033,7 +3033,7 @@ async function performSync(opts) {
   const progFill = document.getElementById('sync-progress-fill');
   const progPct = document.getElementById('sync-progress-pct');
   const pullsTotal = months.length * sites.length;
-  let pullsDone = 0;
+  let pullsDone = 0, syncOk = false;
   const setProgress = (done) => {
     const pct = pullsTotal ? Math.round(100 * done / pullsTotal) : 0;
     progFill.style.width = pct + '%';
@@ -3089,12 +3089,13 @@ async function performSync(opts) {
       });
     }
     const succeeded = sites.filter(s => succeededSet.has(s));
+    syncOk = !failed.length && succeeded.length > 0;
     // Top products (Shopify's report) are re-asked after a Sync.
     Object.keys(topProductsPeriodCache).forEach(k => { if (topProductsPeriodCache[k] !== 'loading') delete topProductsPeriodCache[k]; });
     Object.keys(refundSplitCache).forEach(k => { if (refundSplitCache[k] !== 'loading') delete refundSplitCache[k]; });
     if (!failed.length) {
       statusEl.className = 'sync-status ok';
-      statusEl.textContent = 'Synced ' + succeeded.map(s => siteMeta(s).name).join(', ') + monthTail + ' at ' + (oldestAsOf || new Date()).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + (anyStale ? ' — newer numbers are loading' : '');
+      statusEl.textContent = 'Synced ' + succeeded.map(s => siteMeta(s).name).join(', ') + monthTail + ' at ' + (oldestAsOf || new Date()).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + (anyStale ? ' — newer numbers are loading' : '');
     } else if (!succeeded.length) {
       statusEl.className = 'sync-status err';
       statusEl.textContent = 'Sync failed for all sites' + monthTail + ' — ' + failed.join('; ') + '. Showing snapshot data.';
@@ -3106,7 +3107,7 @@ async function performSync(opts) {
   } finally {
     btn.disabled = false;
     btn.classList.remove('syncing');
-    progEl.hidden = true;
+    if (syncOk) setProgress(pullsTotal); else progEl.hidden = true;
     syncInProgress = false;
     if (autoSyncPending) { autoSyncPending = false; autoSyncForPeriod(); }
     else if (anyStale && staleRetries < 3 && !staleRetryTimer) {
@@ -3143,10 +3144,10 @@ function updateSyncStatus() {
     statusEl.textContent = 'Showing snapshot data — live numbers load automatically (all sites)' + monthTail;
   } else if (status.cachedSites.length === status.total) {
     statusEl.className = 'sync-status ok';
-    statusEl.textContent = 'Synced all sites' + monthTail + ' ' + status.fetchedAt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    statusEl.textContent = 'Synced all sites' + monthTail + ' ' + status.fetchedAt.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   } else {
     statusEl.className = 'sync-status ok';
-    statusEl.textContent = 'Synced ' + status.cachedSites.map(s => siteMeta(s).name).join(', ') + monthTail + ' ' + status.fetchedAt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + ' — click Sync to refresh the rest';
+    statusEl.textContent = 'Synced ' + status.cachedSites.map(s => siteMeta(s).name).join(', ') + monthTail + ' ' + status.fetchedAt.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' — click Sync to refresh the rest';
   }
 }
 
@@ -8871,9 +8872,9 @@ async function autoFillClosedMonths() {
     results.forEach((r, i) => { if (r.status === 'rejected') failed.push(siteMeta(sites[i]).name + ' ' + DATA.meta.month_full_names[month]); });
     render();
   }
-  syncProgressHide();
+  if (failed.length || !pullsTotal) syncProgressHide(); else syncProgressShow(pullsTotal, pullsTotal);
   if (failed.length) setStatus('sync-status err', 'Couldn\'t load closed-month data for: ' + failed.join('; ') + '. Select that month and click Sync to retry.');
-  else setStatus('sync-status ok', 'Loaded ' + names + ' (closed month) for all sites at ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }));
+  else setStatus('sync-status ok', 'Loaded ' + names + ' (closed month) for all sites at ' + new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
 }
 </script>
 </body>
