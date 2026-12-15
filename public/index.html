@@ -739,33 +739,33 @@ const DATA = {"meta":{"generated":"2026-08-20","current_month":"Sep","current_mo
 // revenue and spend, and TikTok Affiliates = TikTok gross sales − TikTok Ads gross.
 // Add each new day here (2026-12-16 onward) as it is read.
 const SC_ADS_DAILY = {
-  '2026-12-01': { cost: 5835.00, gross: 11444.18 },
-  '2026-12-02': { cost: 7539.72, gross: 19794.87 },
-  '2026-12-03': { cost: 9248.01, gross: 32623.60 },
-  '2026-12-04': { cost: 10525.00, gross: 35817.24 },
-  '2026-12-05': { cost: 10122.56, gross: 34302.51 },
-  '2026-12-06': { cost: 10087.61, gross: 26905.54 },
-  '2026-12-07': { cost: 9649.56, gross: 26772.77 },
-  '2026-12-08': { cost: 9106.13, gross: 26447.97 },
-  '2026-12-09': { cost: 3987.19, gross: 11012.99 },
-  '2026-12-10': { cost: 4293.05, gross: 9535.15 },
-  '2026-12-11': { cost: 3743.08, gross: 11973.19 },
-  '2026-12-12': { cost: 3990.94, gross: 13308.11 },
-  '2026-12-13': { cost: 3453.72, gross: 12500.48 },
-  '2026-12-14': { cost: 3495.37, gross: 10902.88 },
-  '2026-12-15': { cost: 1914.78, gross: 6138.07 }
+  '2026-12-01': { cost: 5835.00, gross: 11444.18, orders: 276 },
+  '2026-12-02': { cost: 7539.72, gross: 19794.87, orders: 449 },
+  '2026-12-03': { cost: 9248.01, gross: 32623.60, orders: 681 },
+  '2026-12-04': { cost: 10525.00, gross: 35817.24, orders: 723 },
+  '2026-12-05': { cost: 10122.56, gross: 34302.51, orders: 635 },
+  '2026-12-06': { cost: 10087.61, gross: 26905.54, orders: 564 },
+  '2026-12-07': { cost: 9649.56, gross: 26772.77, orders: 531 },
+  '2026-12-08': { cost: 9106.13, gross: 26447.97, orders: 517 },
+  '2026-12-09': { cost: 3987.19, gross: 11012.99, orders: 176 },
+  '2026-12-10': { cost: 4293.05, gross: 9535.15, orders: 172 },
+  '2026-12-11': { cost: 3743.08, gross: 11973.19, orders: 220 },
+  '2026-12-12': { cost: 3990.94, gross: 13308.11, orders: 252 },
+  '2026-12-13': { cost: 3453.72, gross: 12500.48, orders: 198 },
+  '2026-12-14': { cost: 3495.37, gross: 10902.88, orders: 199 },
+  '2026-12-15': { cost: 1914.78, gross: 6138.07, orders: 118 }
 };
 // Sums SC_ADS_DAILY over [start, end) (end exclusive). Returns null unless every day is present.
 function scAdsRange(range) {
   if (!range || !range.start || !range.end) return null;
-  let cost = 0, gross = 0, n = 0;
+  let cost = 0, gross = 0, orders = 0, n = 0;
   const d = new Date(range.start + 'T00:00:00Z'), end = new Date(range.end + 'T00:00:00Z');
   for (; d < end; d.setUTCDate(d.getUTCDate() + 1), n++) {
     const row = SC_ADS_DAILY[d.toISOString().slice(0, 10)];
     if (!row) return null;
-    cost += row.cost; gross += row.gross;
+    cost += row.cost; gross += row.gross; orders += row.orders;
   }
-  return n ? { cost, gross } : null;
+  return n ? { cost, gross, orders } : null;
 }
 
 
@@ -3992,14 +3992,14 @@ function renderTikTokShop(monthData, opts = {}) {
     if (!seller && !price) return null;
     return Math.abs(seller ? seller.discount_value || 0 : 0) + Math.abs(price ? price.discount_value || 0 : 0);
   })();
-  const aovOfTT = (gross, nd, orders) => typeof gross === 'number' && typeof nd === 'number' && orders ? (gross - nd) / orders : null;
+  const aovOfTT = (gross, nd, orders) => typeof gross === 'number' && orders ? gross * (1 - storeDiscRate(monthData)) / orders : null;
   const priorOfTT = (v, ch) => typeof v === 'number' && typeof ch === 'number' && (1 + ch) !== 0 ? v / (1 + ch) : null;
   const aovCurTT = aovOfTT(tt.gross_sales, ttNdPays, ttOrdersShown);
   const aovPriorTT = (c) => c ? aovOfTT(priorOfTT(tt.gross_sales, c.gross_sales), priorOfTT(ttNdPays, c.product_discounts), priorOfTT(ttOrdersShown, c.orders)) : null;
   const aovChgTT = (c) => { const p = aovPriorTT(c); return aovCurTT !== null && p ? (aovCurTT - p) / Math.abs(p) : null; };
   const aovTile = tileV('AOV', aovCurTT === null ? '—' : fmtVal(aovCurTT, 'currency'), aovChgTT(tt.yoy), aovChgTT(tt.mom), true,
-    ttNdPays === null ? 'Needs the Discounts Breakdown for this period' : 'TikTok gross − ND discounts ÷ orders',
-    'AOV = (TikTok Gross Sales − the discounts ND pays: TikTok seller + product price discounts) ÷ the Orders tile.');
+    '(TikTok gross sales − discounts) ÷ the Orders tile',
+    'AOV = (TikTok Gross Sales − discounts) ÷ the Orders tile.');
   const tileList = [
     // What GMV includes (2026-10-26, Tomer asked for it inside the tile).
     tileV('TikTok Shop GMV', gmvShown === null ? '—' : fmtVal(gmvShown, 'currency-full'), proxyChange('yoy'), proxyChange('mom'), true,
@@ -4526,7 +4526,7 @@ function renderTikTokShop(monthData, opts = {}) {
     if (!p) return {};
     const a = lineMetrics(line), b = lineMetrics(p);
     return { rev: chgOf(a.rev, b.rev), cost: chgOf(a.cost, b.cost), roas: chgOf(a.roas, b.roas), aov: line.name === 'Total' ? chgOf(payCur && netAovBase ? netAovBase : aovNet(line, 'cur'), aovNetTotalPrior(kind))
-      : netSalesK[kind] === null ? chgOf(aovNet(line, 'cur', true), aovNet(p, kind, true)) : chgOf(aovNet(line, 'cur'), aovNet(p, kind)) };
+      : (() => { const r = chgOf(a.rev, b.rev), o = line.orders && p.orders ? chgOf(line.orders, p.orders) : null; return r === null || o === null ? null : (1 + r) / (1 + o) - 1; })() };
   };
   // Figures-only mode (see opts.dry): the Affiliate line for Section 4's
   // TikTok Affiliates row — Avg order (2026-10-21) and, since 2026-10-26,
@@ -4548,6 +4548,9 @@ function renderTikTokShop(monthData, opts = {}) {
       gross: al.rev * grossK, yoy: cy.rev ?? null, mom: cm.rev ?? null, partial, api: !!(aff && aff.creator_src === 'api'), overlap: ovlShown || 0, commission: commApi,
       tiktok_orders: aff && aff.creator_src === 'api' && typeof aff.creator_orders === 'number' ? aff.creator_orders : null };
   }
+  const sDiscR = storeDiscRate(monthData);
+  const ttDiscR = ttProdDiscRate(monthData) || sDiscR;
+  const ownAovOrders = (l) => l.orders;
   const rcChip = (v, neutral) => { if (v === null || v === undefined) return '<span class="kpi-yoy flat">—</span>'; const c = ttChange(v, true); return `<span class="kpi-yoy ${neutral ? 'neutral' : c.dir}">${c.str}</span>`; };
   const rcChg = (line, key) => { const y = chgFor(line, 'yoy')[key], m = chgFor(line, 'mom')[key]; return `<div class="tt-rc-chg"><span class="lbl">YoY</span>${rcChip(y, key === 'cost')}<span class="lbl">${mLabel}</span>${rcChip(m, key === 'cost')}</div>`; };
   const scaleMax = Math.max(1, ...srcLines.map(l => Math.max(l.rev || 0, l.cost || 0)));
@@ -4567,7 +4570,7 @@ function renderTikTokShop(monthData, opts = {}) {
       <td>${l.cost === null || l.cost === undefined ? dash(l.name === 'Organic' ? 'Organic sales have no direct TikTok cost' : 'No cost figures for this period') : fmtVal(l.cost, 'currency-full')}<div class="tt-rc-sub">${l.costSub || ''}</div>${l.cost === null || l.cost === undefined ? '' : rcChg(l, 'cost')}</td>
       <td>${l.cost ? fmtVal((l.rev * grossK) / l.cost, 'ratio') + rcChg(l, 'roas') : dash(l.name === 'Organic' ? 'No cost, so no ROAS' : 'No cost for this period')}</td>
       <td>${typeof l.orders === 'number' && l.orders > 0 ? fmtVal(Math.round(l.orders), 'number') + (l.ordersEst ? '<div class="tt-rc-sub">est.</div>' : '') : dash(l.ordersWhy || 'No order count for this source')}</td>
-      <td>${aovNet(l, 'cur') !== null ? fmtVal(aovNet(l, 'cur'), 'currency') + `<div class="tt-rc-sub">≈ ${fmtVal(Math.round(l.orders * netOrdK.cur), 'number')} net orders${l.ordersEst ? ' (est.)' : ''}</div>` + rcChg(l, 'aov') : (l.orders && osPending ? '…' : dash(l.orders ? (osWhy || 'Needs the cancelled / refunded orders') : l.ordersWhy))}</td>
+      <td>${ownAovOrders(l) ? fmtVal(l.rev * grossK * (1 - (l.name === 'TikTok Ads' || l.name === 'Affiliate' ? ttDiscR : sDiscR)) / ownAovOrders(l), 'currency') + `<div class="tt-rc-sub">(gross sales − discounts) ÷ ${fmtVal(Math.round(ownAovOrders(l)), 'number')} orders${l.ordersEst ? ' (est.)' : ''}</div>` + rcChg(l, 'aov') : (l.orders && osPending ? '…' : dash(l.orders ? (osWhy || 'Needs the cancelled / refunded orders') : l.ordersWhy))}</td>
     </tr>`;
   // 2026-10-20 per Tomer: the "Revenue by source" table is removed — only its
   // % split bar stays, above this table. Its "split loading / unavailable"
@@ -4576,7 +4579,7 @@ function renderTikTokShop(monthData, opts = {}) {
   const comboTable = `
     <div class="tt-legend tt-rc-legend"><span><i class="tt-rc-key-rev"></i>Revenue</span><span><i class="tt-rc-key-cost"></i>Cost</span></div>
     <table class="dtable tt-rc-table">
-      <thead><tr><th style="text-align:left">Source</th><th>Revenue</th><th>Cost</th><th>ROAS</th><th title="Orders per source — TikTok Ads: TikTok's own Shop conversions for its ads; Affiliate: TikTok's affiliate orders; Organic: estimated (Organic revenue ÷ the non-affiliate average order)">Orders</th><th title="Net Sales ÷ orders after cancelled and refunded orders">AOV (Net Orders)</th></tr></thead>
+      <thead><tr><th style="text-align:left">Source</th><th>Revenue</th><th>Cost</th><th>ROAS</th><th title="Orders per source — TikTok Ads: TikTok's own Shop conversions for its ads; Affiliate: TikTok's affiliate orders; Organic: estimated (Organic revenue ÷ the non-affiliate average order)">Orders</th><th title="(Gross sales − discounts) ÷ orders">AOV</th></tr></thead>
       <tbody>
         ${srcLines.map(comboRow).join('')}
         <tr class="total-row"><td>Total <span style="color:var(--text-muted)">(Gross sales, not TikTok Shop GMV)</span></td><td>${fmtVal(grossBase, 'currency-full')}${rcChg(totalLine, 'rev')}</td><td>${fmtVal(comboTotalCost, 'currency-full')}${rcChg(totalLine, 'cost')}</td><td>${comboTotalCost ? fmtVal(grossBase / comboTotalCost, 'ratio') + rcChg(totalLine, 'roas') : '—'}</td><td>${typeof ttOrdersShown === 'number' ? fmtVal(ttOrdersShown, 'number') + '<div class="tt-rc-sub">TikTok Shop orders</div>' : '—'}</td><td>${aovNet(totalLine, 'cur') !== null ? fmtVal(aovNet(totalLine, 'cur'), 'currency') + `<div class="tt-rc-sub">${fmtVal(netOrdersShown, 'number')} net orders</div>` + rcChg(totalLine, 'aov') : (osPending ? '…' : '—')}</td></tr>
@@ -5312,6 +5315,16 @@ function c4OrganicPlug(md, hidden) {
 // Seller Center ads dashboard's gross revenue and cost for the period, the same
 // figures as the TikTok Shop section's TikTok Ads line. Falls back to the
 // Triple Whale figures when a day in the period is missing from SC_ADS_DAILY.
+// Discount ratio for AOV: Shopify Discounts ÷ Gross Sales for the period on screen (Key Metrics).
+function ttProdDiscRate(md) {
+  const t = md && md.tiktok_shop;
+  return t && t.gross_sales && typeof t.product_discounts === 'number' ? t.product_discounts / t.gross_sales : null;
+}
+function storeDiscRate(md) {
+  const k = (md && md.kpis) || [];
+  const g = k.find(x => x.label === 'Gross Sales'), d = k.find(x => x.label === 'Discounts');
+  return g && d && typeof g.actual === 'number' && g.actual > 0 && typeof d.actual === 'number' ? d.actual / g.actual : 0;
+}
 function c4TikTokAdsLive(md) {
   if (!md || !md.channels) return md;
   const i = md.channels.findIndex(c => c.label === 'TikTok Ads' && !c.no_data);
@@ -5573,7 +5586,7 @@ function renderChannels(monthData) {
   // Avg order = revenue ÷ the orders shown (scaled), where the channel has a count.
   // TikTok Affiliates (aovFixed): its Avg order is the Affiliate line's AOV from the TikTok Shop
   // section as is (2026-12-10: it was revenue from TikTok's own order count ÷ the scaled count, $247).
-  const aovShownOf = (ch) => { if (ch.aovFixed && typeof ch.aov === 'number') return ch.aov; const o = c4OrdersOf(ch); return ch.aovOrders > 0 && ch.aovRev && o && o.n > 0 ? ch.aovRev / o.n : ch.aov; };
+  const aovShownOf = (ch) => { if (ch.aovFixed && typeof ch.aov === 'number') return ch.aov; const o = c4OrdRaw(ch); return ch.aovOrders > 0 && ch.aovRev && o && o.n > 0 ? ch.aovRev / o.n : ch.aov; };
   const aovCell = (ch, collabs) => ch.loading ? '<span class="c4-dim">…</span>'
     : (aovShownOf(ch) !== null && aovShownOf(ch) !== undefined
       ? (ch.attCombined ? `<span class="c4-att-comb" title="${attCombinedWhy(ch)}">${fmtVal(aovShownOf(ch), 'currency-full')}*</span>` : fmtVal(aovShownOf(ch), 'currency-full'))
@@ -5699,7 +5712,16 @@ function renderChannels(monthData) {
     if (c.label !== 'TikTok Affiliates') return;
     const ch = chsByKey[g.key][j];
     ch.aovOrders = ttAff.orders;
-    if (typeof ttAff.aov === 'number') { ch.aov = ttAff.aov; ch.aovRev = ttAff.aov * ttAff.orders; ch.aovFixed = true; }
+  }));
+  // Avg order = gross revenue ÷ the orders shown, for every channel (2026-12-15, Tomer: all AOVs from gross sales).
+  grouped.forEach(g => g.chans.forEach((c, j) => {
+    if (g.key === 'org') return;
+    const ch = chsByKey[g.key][j];
+    if (!ch || typeof c.revenue_actual !== 'number') return;
+    let own = (c4OrdRaw(ch) || {}).n || 0;
+    if (c.label === 'TikTok Ads') { const sc2 = scAdsRange(ttPeriodRange()); if (sc2 && sc2.orders) own = sc2.orders; }
+    ch.aovFixed = false; ch.aov = null;
+    ch.aovRev = own > 0 ? c.revenue_actual * (1 - storeDiscRate(monthData)) : 0; ch.aovOrders = own;
   }));
   // ---- Profitability by channel (2026-11-16, Tomer: "add new matrix
   // profitability ... all the orders that came from Meta channel after all
@@ -5828,6 +5850,16 @@ function renderChannels(monthData) {
   // counts can be read without going through each channel's profit figures.
   grouped.forEach(g => { g.chans.forEach((c, j) => { chsByKey[g.key][j].estOrdersRaw = pfAov ? (c.revenue_actual || 0) / pfAov : 0; }); });
   grouped.forEach(g => { g.chans.forEach((c, j) => { chsByKey[g.key][j].pf = pfCalc(c, chsByKey[g.key][j]); }); });
+  // TikTok Ads and Affiliates: (gross sales − TikTok discount ratio) ÷ the orders shown in the row.
+  // Runs after every channel's order count is set, so the shown count is final.
+  grouped.forEach(g => g.chans.forEach((c, j) => {
+    if (c.label !== 'TikTok Ads' && c.label !== 'TikTok Affiliates') return;
+    const ch = chsByKey[g.key][j];
+    if (!ch || typeof c.revenue_actual !== 'number') return;
+    const shown = (c4OrdersOf(ch) || {}).n || 0;
+    const r = ttProdDiscRate(monthData) || storeDiscRate(monthData);
+    ch.aovFixed = shown > 0; ch.aov = shown > 0 ? c.revenue_actual * (1 - r) / shown : null;
+  }));
   // TikTok Shop's Profitability box (2026-11-30, Tomer: combine TikTok Ads and
   // TikTok Affiliate into one profitability box): the profit figures of these
   // two rows in this table, for the period on screen.
@@ -5900,7 +5932,7 @@ function renderChannels(monthData) {
     const rvG = g.chans.reduce((t, c) => t + (c.revenue_goal || 0), 0);
     const share = g.chans.reduce((t, c) => t + (c.revenue_ratio || 0), 0);
     const ofGroup = !!C4_SHARE_OF_GROUP[g.key];
-    const aRev = chs.reduce((t, ch) => t + (ch.aovOrders ? (ch.aovFixed && typeof ch.aov === 'number' ? ch.aov * ((c4OrdersOf(ch) || {}).n || 0) : ch.aovRev) : 0), 0), aOrd = chs.reduce((t, ch) => t + (ch.aovOrders ? ((c4OrdersOf(ch) || {}).n || 0) : 0), 0);
+    const aRev = chs.reduce((t, ch) => t + (ch.aovOrders ? (ch.aovFixed && typeof ch.aov === 'number' ? ch.aov * ((c4OrdersOf(ch) || {}).n || 0) : ch.aovRev) : 0), 0), aOrd = chs.reduce((t, ch) => t + (ch.aovOrders ? ((ch.aovFixed ? (c4OrdersOf(ch) || {}).n : (c4OrdRaw(ch) || {}).n) || 0) : 0), 0);
     const gch = groupChanges(g.chans, chs);
     const gpf = pfSum(chs.map(ch => ch.pf));
     gch.aov = aOrd ? aRev / aOrd : null;
@@ -5909,11 +5941,11 @@ function renderChannels(monthData) {
     const gRG = c4GroupRoasGoal(g.chans, spG, rvG), gRoasGoal = gRG.goal;
     const oneLine = g.key === 'org';
     const open = !oneLine && !!c4Open[g.key];
-    const aovWhy = `Revenue ÷ orders of the ${withAov} channel${withAov === 1 ? '' : 's'} here with an order count`;
+    const aovWhy = `(Revenue − discounts) ÷ orders of the ${withAov} channel${withAov === 1 ? '' : 's'} here with an order count`;
     // Organic: one line — Revenue and Avg order value only (no spend / ROAS).
     const orgShownOrd = chsByKey[g.key].reduce((t, ch) => t + ((c4OrdersOf(ch) || {}).n || 0), 0);
     const orgRev = g.chans.reduce((t, c) => t + (c.revenue_actual || 0), 0);
-    const orgAov = !chgLoading && orgRev && orgShownOrd ? orgRev / orgShownOrd : null;
+    const orgAov = !chgLoading && orgRev && orgShownOrd ? orgRev * (1 - storeDiscRate(monthData)) / orgShownOrd : null;
     // Organic's profit: a tile, and its costs in a panel under the tiles.
     const orgPf = oneLine && chs[0] ? chs[0].pf : null;
     const orgPfId = oneLine && g.chans[0] ? pfId(g.key, g.chans[0].label) : '';
@@ -5928,7 +5960,7 @@ function renderChannels(monthData) {
     const gOrdSub = chgLoading ? 'Loading…' : (gOrdRows.length ? (gOrdEst ? `${gOrdEst} of ${chs.length} channel${chs.length === 1 ? '' : 's'} estimated (≈)` : 'Attributed orders of the channels in this group') : 'No order counts for the channels in this group');
     const gTiles = oneLine ? `<div class="c4-tiles c4-gtiles">
       ${tile('Revenue', fmtVal(rv, 'currency-full'), oneChip(gch, 'revenue', 'revenue'), pctTile(rv, rvG, 'revenue'))}
-      ${tile('Avg order value', chgLoading ? '…' : (orgAov !== null ? fmtVal(orgAov, 'currency-full') : '—'), null, `<div class="pbar-pct c4-tile-sub" title="${orgWhy}">${chgLoading ? 'Loading…' : (orgAov !== null ? `Organic revenue ÷ Organic orders` : 'No Organic orders')}</div>`)}
+      ${tile('Avg order value', chgLoading ? '…' : (orgAov !== null ? fmtVal(orgAov, 'currency-full') : '—'), null, `<div class="pbar-pct c4-tile-sub" title="${orgWhy}">${chgLoading ? 'Loading…' : (orgAov !== null ? `(Organic revenue − discounts) ÷ Organic orders` : 'No Organic orders')}</div>`)}
       ${tile('Orders', chgLoading ? '…' : (gOrdRows.length ? `${gOrdEst ? '≈ ' : ''}${fmtVal(gOrd, 'number')}` : '—'), null, `<div class="pbar-pct c4-tile-sub">${gOrdSub}</div>`)}
       ${orgPfTile}
     </div>${orgPfPanel}` : `<div class="c4-tiles c4-gtiles c4-tiles-5">
@@ -6061,7 +6093,7 @@ function renderChannels(monthData) {
     <ul>
       <li><b>Spend / Revenue vs goal</b> — actual so far against the P&amp;L sheet’s goal. Revenue bar: green at 95%+ of goal, amber 80–95%, red below 80% (blue while the period is still running). Spend bar: blue within budget, amber above 105%, red above 120%.</li>
       <li><b>ROAS</b> — revenue ÷ spend: how much revenue each ${sym()}1 of spend brought back. <b>ROAS goal</b>: a channel’s goal is column C of its Revenue Breakdown row in the P&amp;L sheet; a group’s is its channels’ goals weighted by budget (or, when some channels have no ROAS goal, the group’s revenue goal ÷ its budget); the All channels goal is the total revenue goal ÷ the total budget. The bar shows actual ROAS against that goal (green at 95%+, amber 80–95%, red below 80%).</li>
-      <li><b>Avg order</b> — channel revenue ÷ the orders attributed to it (Triple Whale Pixel orders, or the channel’s own reported conversions for Channel-CV channels). <b>Collabs Affiliate</b>: Shopify has no “Collabs order” flag, so its Avg order uses the orders that used a Collabs creator code — their sales after discount ÷ their number. The Collabs app’s revenue also includes link-only orders without a code, so those orders aren’t in this figure.</li>
+      <li><b>Avg order</b> — (channel revenue − discounts) ÷ the orders attributed to it. Discounts = the period’s discount ratio (Shopify Discounts ÷ Gross Sales, Key Metrics) applied to the channel’s revenue. TikTok Ads uses Seller Center’s SKU orders and TikTok Affiliate uses TikTok’s creator orders. Order counts in the tables are capped to Shopify’s total, so the AOV uses each channel’s own count, not the capped one. Shopify’s store-wide Avg order is unchanged (Triple Whale Pixel orders, or the channel’s own reported conversions for Channel-CV channels). <b>Collabs Affiliate</b>: Shopify has no “Collabs order” flag, so its Avg order uses the orders that used a Collabs creator code — their sales after discount ÷ their number. The Collabs app’s revenue also includes link-only orders without a code, so those orders aren’t in this figure.</li>
       <li><b>% of Gross Sales</b> — the channel’s revenue ÷ Gross Sales; the bar shows that share (a full bar = 100%). <b>Paid ads</b>, <b>Email, SMS &amp; retargeting</b> and <b>Affiliates</b> show <b>% of Total</b> of their group instead: the channel’s revenue ÷ the group’s total revenue (the group’s total row = 100%).</li>
       <li><b>Groups</b> — Paid ads (Google, Meta, Snapchat, Pinterest, Shop App, Microsoft, TikTok Ads, ChatGPT Ads), Email, SMS &amp; retargeting (Attentive, RTB House — Criteo until September 2026), Affiliates (Collabs, impact.com, TikTok Affiliates) and Organic. Each group is its own block: four tiles (Spend, Revenue, Overall ROAS, Avg order value); “Show breakdown” opens its channels and total row. Organic is one line — Revenue and Avg order value only: its revenue is Gross Sales minus every other channel (so it includes TikTok Organic, which isn’t shown on its own), and its Avg order value comes from Triple Whale’s organic channels (Organic &amp; Social + Direct): their revenue ÷ their orders, the same method as the other channels. The group’s spend (total cost) and revenue add up its channels; Overall ROAS = group revenue ÷ group spend; Avg order value = revenue ÷ orders of the group’s channels that have an order count; its change adds up the channels that have that comparison, shown when they make up at least 80% of the group. The <b>All channels</b> block at the top shows the totals for every channel: Total Marketing Spend, Revenue from channels (equals Gross Sales), Overall ROAS, the top revenue channel and Avg order. <b>Avg order</b> there is Shopify’s AOV — (Gross Sales − Discounts) ÷ orders — the same as AOV in Key Metrics. Each group’s Avg order value is the revenue ÷ orders Triple Whale attributes to that group’s channels.</li>
       ${monthData.c4_gross ? `<li><b>Organic</b> — Gross Sales (${fmtVal(monthData.c4_gross, 'currency-full')}, as in Key Metrics) minus every other channel above, so the Total always equals Gross Sales.${monthData.c4_tt_overlap > 0.5 ? ` TikTok Ads and TikTok Affiliates both include ${fmtVal(monthData.c4_tt_overlap, 'currency-full')} of TikTok orders (ads on a creator’s content) — counted once in Organic and in the Total.` : ''} The P&amp;L sheet’s Organic row works the same way, but several channels here come live from Triple Whale rather than from the sheet, so it’s recomputed on the dashboard’s own figures${(() => { const o = monthData.channels.find(c => c.plug); return o && o.sheet_revenue != null ? ` (the sheet’s Organic figure: ${fmtVal(o.sheet_revenue, 'currency-full')})` : ''; })()}.${state.month === DATA.meta.current_month ? ' For the month in progress, channels from the sheet run through its last update, so Organic also picks up the days the sheet hasn’t reached yet.' : ''}</li>` : ''}
