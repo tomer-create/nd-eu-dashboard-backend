@@ -4607,7 +4607,9 @@ function renderTikTokShop(monthData, opts = {}) {
   const barW = v => Math.max(0, Math.min(100, (v || 0) / scaleMax * 100)).toFixed(1);
   const dash = (why) => `<span class="c4-dim"${why ? ` title="${why}"` : ''}>—</span>`;
   // Organic = what is left of Gross Sales after TikTok Ads and Affiliate, on the gross-sales basis.
-  const srcRev = (n) => ((srcLines.find(x => x.name === n) || {}).rev || 0) * grossK;
+  // 2026-12-16 (Tomer): the TikTok Ads revenue is the same figure as TikTok Ads in the channel table, so it is not scaled to gross.
+  const shownRev = (l) => l.name === 'TikTok Ads' ? (l.rev || 0) : (l.rev || 0) * grossK;
+  const srcRev = (n) => { const x = srcLines.find(l => l.name === n) || {}; return n === 'TikTok Ads' ? (x.rev || 0) : (x.rev || 0) * grossK; };
   const remainGross = Math.abs(grossBase - srcRev('TikTok Ads') - srcRev('Affiliate') + (ovlShown || 0) * grossK) < 0.5 ? 0 : grossBase - srcRev('TikTok Ads') - srcRev('Affiliate') + (ovlShown || 0) * grossK;
   const comboRow = (l) => l.overlapLine ? `<tr class="tt-ovl-row">
       <td><span class="tt-src-name"><i style="background:transparent;border:1px dashed var(--text-muted)"></i>Counted by both</span><div class="tt-rc-sub">orders in both TikTok Ads and Affiliate — counted once${overlapEstimated ? ' (partly estimated)' : ''}</div></td>
@@ -4616,11 +4618,11 @@ function renderTikTokShop(monthData, opts = {}) {
     </tr>` : `<tr>
       <td><span class="tt-src-name"><i style="background:${l.color}"></i>${l.name}</span>
         <span class="tt-rc-bars" aria-hidden="true"><span class="tt-rc-rev" style="width:${barW(l.rev)}%;background:${l.color}"></span><span class="tt-rc-cost" style="width:${barW(l.cost)}%"></span></span></td>
-      <td>${l.name === 'Organic' ? fmtVal(Math.max(0, remainGross), 'currency-full') : fmtVal(l.rev * grossK, 'currency-full')}<div class="tt-rc-sub">${l.name === 'Organic' ? (remainGross < 0 ? `Remaining is ${fmtVal(remainGross, 'currency-full')} after TikTok Ads and Affiliate (their overlap)` : `Remaining after TikTok Ads and Affiliate · ${grossBase ? fmtVal(Math.max(0, remainGross) / grossBase, 'percent') : '—'} of gross sales`) : (grossBase ? fmtVal((l.rev || 0) * grossK / grossBase, 'percent') + ' of gross sales' : '')}</div>${rcChg(l, 'rev')}</td>
+      <td>${l.name === 'Organic' ? fmtVal(Math.max(0, remainGross), 'currency-full') : fmtVal(shownRev(l), 'currency-full')}<div class="tt-rc-sub">${l.name === 'Organic' ? (remainGross < 0 ? `Remaining is ${fmtVal(remainGross, 'currency-full')} after TikTok Ads and Affiliate (their overlap)` : `Remaining after TikTok Ads and Affiliate · ${grossBase ? fmtVal(Math.max(0, remainGross) / grossBase, 'percent') : '—'} of gross sales`) : (grossBase ? fmtVal(shownRev(l) / grossBase, 'percent') + ' of gross sales' : '')}</div>${rcChg(l, 'rev')}</td>
       <td>${l.cost === null || l.cost === undefined ? dash(l.name === 'Organic' ? 'Organic sales have no direct TikTok cost' : 'No cost figures for this period') : fmtVal(l.cost, 'currency-full')}<div class="tt-rc-sub">${l.costSub || ''}</div>${l.cost === null || l.cost === undefined ? '' : rcChg(l, 'cost')}</td>
-      <td>${l.cost ? fmtVal((l.rev * grossK) / l.cost, 'ratio') + rcChg(l, 'roas') : dash(l.name === 'Organic' ? 'No cost, so no ROAS' : 'No cost for this period')}</td>
+      <td>${l.cost ? fmtVal((shownRev(l)) / l.cost, 'ratio') + rcChg(l, 'roas') : dash(l.name === 'Organic' ? 'No cost, so no ROAS' : 'No cost for this period')}</td>
       <td>${typeof l.orders === 'number' && l.orders > 0 ? fmtVal(Math.round(l.orders), 'number') + (l.ordersEst ? '<div class="tt-rc-sub">est.</div>' : '') : dash(l.ordersWhy || 'No order count for this source')}</td>
-      <td>${ownAovOrders(l) ? fmtVal(l.rev * grossK * (1 - (l.name === 'TikTok Ads' || l.name === 'Affiliate' ? ttDiscR : sDiscR)) / ownAovOrders(l), 'currency') + `<div class="tt-rc-sub">(gross sales − discounts) ÷ ${fmtVal(Math.round(ownAovOrders(l)), 'number')} orders${l.ordersEst ? ' (est.)' : ''}</div>` + rcChg(l, 'aov') : (l.orders && osPending ? '…' : dash(l.orders ? (osWhy || 'Needs the cancelled / refunded orders') : l.ordersWhy))}</td>
+      <td>${ownAovOrders(l) ? fmtVal(shownRev(l) * (1 - (l.name === 'TikTok Ads' || l.name === 'Affiliate' ? ttDiscR : sDiscR)) / ownAovOrders(l), 'currency') + `<div class="tt-rc-sub">(gross sales − discounts) ÷ ${fmtVal(Math.round(ownAovOrders(l)), 'number')} orders${l.ordersEst ? ' (est.)' : ''}</div>` + rcChg(l, 'aov') : (l.orders && osPending ? '…' : dash(l.orders ? (osWhy || 'Needs the cancelled / refunded orders') : l.ordersWhy))}</td>
     </tr>`;
   // 2026-10-20 per Tomer: the "Revenue by source" table is removed — only its
   // % split bar stays, above this table. Its "split loading / unavailable"
@@ -8044,8 +8046,19 @@ function discountView(md) {
   }
   // 2026-11-30 (Tomer): remove the Influencer & campaign codes line, and the
   // cancelled TikTok orders; all TikTok discounts that ND pays are one line.
-  const cd = take('codes');
-  if (cd) { sub(cd.b, cd.it, { orders: num(cd.it.orders), og: num(cd.it.orders_gross) }); sub(total, cd.it, { orders: num(cd.it.orders), og: num(cd.it.orders_gross) }); }
+  // 2026-12-16 (Tomer): every discount code is listed under Other discounts,
+  // biggest first.
+  const codeItems = [];
+  const regB = buckets.find(b => b.key === 'regular');
+  if (regB) {
+    regB.items.filter(i => i.key === 'codes' || (i.key && i.key.startsWith('code:'))).forEach(i => {
+      codeItems.push(i);
+      regB.items = regB.items.filter(x => x !== i);
+      sub(regB, i, { orders: num(i.orders), og: num(i.orders_gross) });
+      sub(total, i, { orders: num(i.orders), og: num(i.orders_gross) });
+    });
+  }
+  codeItems.sort((x, y) => num(y.discount_value) - num(x.discount_value));
   const cc = take('tiktok_cancelled');
   if (cc) { sub(cc.b, cc.it, { orders: num(cc.it.orders), og: num(cc.it.orders_gross) }); sub(total, cc.it, { orders: num(cc.it.orders), og: num(cc.it.orders_gross) }); }
   // 2026-12-16 (Tomer): the seller discounts (ND pays) and the product price
@@ -8110,12 +8123,37 @@ function discountView(md) {
   if (typeof md.discounts_total_abs === 'number') {
     const target = md.discounts_total_abs - platformAmt;
     const oItems = [];
-    if (cd) oItems.push({ ...cd.it, label: 'Discount codes (influencer & campaign)' });
+    const TOP_CODES = 15;
+    codeItems.slice(0, TOP_CODES).forEach(i => oItems.push({ ...i, label: i.key === 'codes' ? 'Other discount codes' : i.label }));
+    const restCodes = codeItems.slice(TOP_CODES);
+    if (restCodes.length) {
+      const sumOf = f => restCodes.reduce((s, i) => s + num(f(i)), 0);
+      oItems.push({ key: 'codes_more', label: `${restCodes.length} more discount codes`, discount_value: sumOf(i => i.discount_value), order_value: sumOf(i => i.order_value), orders: sumOf(i => i.orders), discounted_gross: sumOf(i => i.discounted_gross), orders_gross: sumOf(i => i.orders_gross) });
+    }
     if (cc) oItems.push({ ...cc.it });
     if (fs) oItems.push({ ...fs.it, label: 'Free shipping' });
+    // What the difference to Shopify's total is made of: the lines above are at
+    // retail value, while Shopify records each discount at the order's own
+    // price. Each item's retail-above-order-price amount is listed here (the
+    // Samples line is units × $5 instead of retail).
+    const gapItems = [];
+    let codeGap = 0;
+    sp0.buckets.forEach(b => (b.items || []).forEach(i => {
+      if (!i.key || i.key === 'tiktok_platform' || b.key === 'samples') return;
+      const g = num(i.discount_value) - num(typeof i.order_value === 'number' ? i.order_value : i.discount_value);
+      if (Math.abs(g) < 0.005) return;
+      if (i.key === 'codes' || i.key.startsWith('code:')) { codeGap += g; return; }
+      gapItems.push({ key: 'gap_' + i.key, label: `${i.label}: retail above order price`, discount_value: -g, orders: null });
+    }));
+    if (Math.abs(codeGap) >= 0.005) gapItems.push({ key: 'gap_codes', label: 'Discount codes: retail above order price', discount_value: -codeGap, orders: null });
+    const sampRetail = sp0.buckets.filter(b => b.key === 'samples').reduce((s, b) => s + num(b.discount_value), 0);
+    const sampShown = sb ? num(sb.discount_value) : sampRetail;
+    if (Math.abs(sampShown - sampRetail) >= 0.005) gapItems.push({ key: 'gap_samples', label: 'Samples: units × $5 instead of retail', discount_value: sampRetail - sampShown, orders: null });
+    gapItems.sort((x, y) => num(x.discount_value) - num(y.discount_value));
+    gapItems.forEach(g => oItems.push(g));
     const other = target - sumBuckets();
     const explained = oItems.reduce((s, i) => s + num(i.discount_value), 0);
-    oItems.push({ key: 'shopify_diff', label: 'Difference to Shopify’s total', discount_value: other - explained, orders: null });
+    if (Math.abs(other - explained) >= 0.5) oItems.push({ key: 'shopify_diff', label: 'Rounding to Shopify’s total', discount_value: other - explained, orders: null });
     buckets.push({ key: 'other', label: 'Other discounts', discount_value: other, orders: oItems.reduce((s, i) => s + num(i.orders), 0), items: oItems });
     reconciliation = other - explained;
   }
