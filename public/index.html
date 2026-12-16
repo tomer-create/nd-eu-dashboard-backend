@@ -1738,8 +1738,16 @@ function mergeLiveIntoMonthData(monthData, live, site) {
   // the spreadsheet), so YoY keeps showing whatever the snapshot last had,
   // same as before this fix.
   {
+    // 2026-12-16 (Tomer: Net Sales = Gross Sales − Discounts − Returns). The
+    // discounts are the Goal Tracker's (TikTok platform discounts left out, as
+    // TikTok pays them), so Net Sales and Profit follow.
+    const kpiVal = l => { const k = merged.kpis.find(x => x.label === l); return k && !k.no_data && typeof k.actual === 'number' ? k.actual : null; };
+    const gSales = kpiVal('Gross Sales'), dSales = kpiVal('Discounts'), rSales = kpiVal('Returns');
+    const ttPlat = (() => { const v = discountView(merged); return v && v.platform && typeof v.platform.discount_value === 'number' ? v.platform.discount_value : 0; })();
+    const netNewVal = gSales !== null && dSales !== null && rSales !== null ? gSales - (dSales - ttPlat) - rSales : null;
+    if (netNewVal !== null) merged.kpis = merged.kpis.map(k => k.label === 'Net Sales' ? Object.assign({}, k, { actual: netNewVal, no_data: false }) : k);
     const netSalesKpi = merged.kpis.find(k => k.label === 'Net Sales');
-    const netSales = live.kpis.net_sales !== undefined ? live.kpis.net_sales : (netSalesKpi ? netSalesKpi.actual : undefined);
+    const netSales = netNewVal !== null ? netNewVal : (live.kpis.net_sales !== undefined ? live.kpis.net_sales : (netSalesKpi ? netSalesKpi.actual : undefined));
     const grossSalesKpi = merged.kpis.find(k => k.label === 'Gross Sales');
     const grossSales = live.kpis.gross_sales !== undefined ? live.kpis.gross_sales : (grossSalesKpi ? grossSalesKpi.actual : undefined);
     const otherCostsTotal = (live.pnl_total_cost_actual !== undefined && live.pnl_total_cost_actual !== null)
