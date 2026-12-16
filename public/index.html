@@ -3674,6 +3674,14 @@ const ttMktOrdersOf = (k, fb) => { const m = ttMktOrders; return m && m.view ===
 let ttAffCostFeed = null;
 // Open state of the profitability box's "+" explanations and cost breakdowns (kept across repaints).
 let ttPfOpen = {};
+// Open state of the TikTok costs table's cost lines (only the total shows when closed).
+let ttCostsOpen = false;
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-ttcosts]');
+  if (!b) return;
+  ttCostsOpen = !ttCostsOpen;
+  renderTikTokShop(getMonthData());
+});
 function paintTtProfitBox() {
   const box = document.getElementById('tt-profit-box');
   if (!box) return;
@@ -3693,9 +3701,10 @@ function paintTtProfitBox() {
   if (f.ads) rows.push({ key: 'ads', name: 'TikTok Ads', R: adsR, base: costOf(f.ads), ad: a.adFee,
     parts: [['Refunds', f.ads.returns], ['Product cost (20% of gross revenue)', f.ads.product], ['Shipping & fulfilment', f.ads.ship], ['TikTok Ads spend', f.ads.spend], ['PPC agency fee (9% of ad spend)', f.ads.agency]],
     expl: 'Revenue: Triple Whale’s TikTok Ads conversion value, the same figure as the TikTok Ads row above. Costs: refunds, product cost, shipping & fulfilment, TikTok Ads spend and the PPC agency fee, plus this row’s share of the transaction fee and the TikTok platform fees (smart promotion fee and GMV Max ad fee, TikTok’s campaign fees for TikTok Ads).' });
-  if (f.aff) rows.push({ key: 'aff', name: 'TikTok Affiliates', R: affR, base: a.cost, ad: 0,
-    parts: [['Affiliate commission (TikTok settlement)', a.parts ? a.parts.commission : null], ['Samples (TikTok Gifting)', a.parts ? a.parts.samples : null]],
-    expl: 'Revenue: Triple Whale’s TikTok Affiliates revenue (creator-attributed GMV, before the orders TikTok Ads also claims are taken out). Costs: affiliate commission and samples (TikTok Gifting), plus this row’s share of the transaction fee. Sample shipping is in the TikTok costs table but not in this box.' });
+  // 2026-12-16 (Tomer): TikTok Affiliates also carries refunds, product cost and shipping & fulfilment, as TikTok Ads does.
+  if (f.aff) rows.push({ key: 'aff', name: 'TikTok Affiliates', R: affR, base: a.cost + (f.aff.returns || 0) + (f.aff.product || 0) + (f.aff.ship || 0), ad: 0,
+    parts: [['Refunds', f.aff.returns], ['Product cost (20% of gross revenue)', f.aff.product], ['Shipping & fulfilment', f.aff.ship], ['Affiliate commission (TikTok settlement)', a.parts ? a.parts.commission : null], ['Samples (TikTok Gifting)', a.parts ? a.parts.samples : null], ['Affiliate commission, samples & sample shipping', a.parts ? null : a.cost]],
+    expl: 'Revenue: TikTok Gross Sales − TikTok Ads revenue (the TikTok Affiliates figure everywhere on the dashboard). Costs: refunds, product cost (20% of revenue), shipping & fulfilment, affiliate commission, samples (TikTok Gifting) and sample shipping, plus this row’s share of the transaction fee.' });
   if (!rows.length) {
     box.innerHTML = `<div class="tt-note">No channel revenue for TikTok Ads or TikTok Affiliates in this period.</div>`;
     return;
@@ -4396,10 +4405,10 @@ function renderTikTokShop(monthData, opts = {}) {
     <table class="dtable">
       <thead><tr><th style="text-align:left">Cost</th><th>Amount</th><th>% of gross sales</th><th>YoY</th><th>${mLabel}</th></tr></thead>
       <tbody>
-        ${costRows.map(r => r.v === null || r.v === undefined
+        ${ttCostsOpen ? costRows.map(r => r.v === null || r.v === undefined
           ? missingRow(r)
-          : `<tr><td>${r.label}${r.sub ? ` <span style="color:var(--text-muted)">(${r.sub})</span>` : ''}</td><td>${fmtVal(r.v,'currency-full')}</td><td>${grossBase ? fmtVal(r.v/grossBase,'percent') : '—'}</td><td>${cCell(r.yoy)}</td><td>${cCell(r.mom)}</td></tr>`).join('')}
-        <tr class="total-row"><td>Total TikTok costs</td><td>${fmtVal(totalCost,'currency-full')}</td><td>${grossBase ? fmtVal(totalCost/grossBase,'percent') : '—'}</td><td>${cCell(totalYoy)}</td><td>${cCell(totalMom)}</td></tr>
+          : `<tr><td>${r.label}${r.sub ? ` <span style="color:var(--text-muted)">(${r.sub})</span>` : ''}</td><td>${fmtVal(r.v,'currency-full')}</td><td>${grossBase ? fmtVal(r.v/grossBase,'percent') : '—'}</td><td>${cCell(r.yoy)}</td><td>${cCell(r.mom)}</td></tr>`).join('') : ''}
+        <tr class="total-row"><td>Total TikTok costs <button type="button" class="tt-pf-plus" data-ttcosts="1" aria-expanded="${ttCostsOpen}" aria-label="Show or hide the TikTok cost lines">${ttCostsOpen ? '−' : '+'}</button></td><td>${fmtVal(totalCost,'currency-full')}</td><td>${grossBase ? fmtVal(totalCost/grossBase,'percent') : '—'}</td><td>${cCell(totalYoy)}</td><td>${cCell(totalMom)}</td></tr>
       </tbody>
     </table>
     <div class="tt-note">“% of gross sales” is on Gross Sales (the tile above). Product cost (COGS ${fmtVal(tt.cogs,'currency-full')}) isn't included. Sources: TikTok Ads spend — Triple Whale; Affiliate commission — TikTok Affiliate Center's Est. commission (the estimated creator commission + shop-ads commission on the period's affiliate orders, GMT-8 days, from TikTok's Affiliate API), YoY / ${mLabel} on the same figure; the P&amp;L sheet is only used when TikTok's figure isn't available; Samples (TikTok Gifting) — product cost of everything inside the $0 orders from the TikTok sales channel (the creator samples): each product's retail price × quantity, added up (2026-11-04: at retail, no longer 20% of it); YoY / ${mLabel} on the same formula; TikTok Shop transaction fee — TikTok's referral fee (its commission on each sale), plus any transaction fee / platform commission and the refund administration fee, from TikTok's settlement statements, by statement date; Sample shipping — one shipment per $0 order from the TikTok sales channel (the same orders as Samples / TikTok Gifting) × $11${platformDisc !== null ? `. The ${fmtVal(platformDisc, 'currency-full')} of TikTok platform discounts (TikTok pays) aren’t a cost to ND, so they’re not included` : ''}.</div>`;
