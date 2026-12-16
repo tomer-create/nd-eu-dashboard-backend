@@ -106,11 +106,13 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   .sync-status { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
   .sync-status.err { color: var(--status-crit); }
-  .sync-progress { display: inline-flex; align-items: center; gap: 8px; }
+  .sync-progress { display: inline-flex; align-items: center; }
   .sync-progress[hidden] { display: none; }
-  .sync-progress-track { width: 140px; height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
-  .sync-progress-fill { display: block; height: 100%; width: 0; background: var(--series-1); transition: width 0.3s ease; }
-  .sync-progress-pct { font-size: 11px; color: var(--text-muted); min-width: 34px; font-variant-numeric: tabular-nums; }
+  .sync-progress-ring { position: relative; width: 44px; height: 44px; display: inline-grid; place-items: center; }
+  .sync-progress-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+  .sync-progress-bg { fill: none; stroke: var(--track); stroke-width: 3.5; }
+  .sync-progress-fill { fill: none; stroke: var(--series-1); stroke-width: 3.5; stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 100; transition: stroke-dashoffset 0.3s ease; }
+  .sync-progress-pct { font-size: 10px; font-weight: 600; color: inherit; font-variant-numeric: tabular-nums; }
   @media (prefers-reduced-motion: reduce) { .sync-progress-fill { transition: none; } }
   .sync-status.ok { color: var(--status-good); }
   .today-date { font-size: 11.5px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
@@ -655,8 +657,7 @@
       </button>
       <span class="sync-status" id="sync-status"></span>
       <span class="sync-progress" id="sync-progress" hidden>
-        <span class="sync-progress-track" role="progressbar" aria-label="Sync progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="sync-progress-track"><span class="sync-progress-fill" id="sync-progress-fill"></span></span>
-        <span class="sync-progress-pct" id="sync-progress-pct">0%</span>
+        <span class="sync-progress-ring" role="progressbar" aria-label="Sync progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="sync-progress-track"><svg viewBox="0 0 36 36" aria-hidden="true" focusable="false"><circle class="sync-progress-bg" cx="18" cy="18" r="15.9155"/><circle class="sync-progress-fill" id="sync-progress-fill" cx="18" cy="18" r="15.9155" pathLength="100"/></svg><span class="sync-progress-pct" id="sync-progress-pct">0%</span></span>
       </span>
    </div>
   </div>
@@ -3044,7 +3045,7 @@ async function performSync(opts) {
   let pullsDone = 0, syncOk = false;
   const setProgress = (done) => {
     const pct = pullsTotal ? Math.round(100 * done / pullsTotal) : 0;
-    progFill.style.width = pct + '%';
+    progFill.style.strokeDashoffset = String(100 - pct);
     progPct.textContent = pct + '%';
     progTrack.setAttribute('aria-valuenow', String(pct));
     progEl.hidden = false;
@@ -8859,7 +8860,7 @@ loadPnlGoals();
 // Months that are already baked into the snapshot are left untouched.
 function syncProgressShow(done, total) {
   const pct = total ? Math.round(100 * done / total) : 0;
-  document.getElementById('sync-progress-fill').style.width = pct + '%';
+  document.getElementById('sync-progress-fill').style.strokeDashoffset = String(100 - pct);
   document.getElementById('sync-progress-pct').textContent = pct + '%';
   document.getElementById('sync-progress-track').setAttribute('aria-valuenow', String(pct));
   document.getElementById('sync-progress').hidden = false;
