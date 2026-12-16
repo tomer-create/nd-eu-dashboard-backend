@@ -3336,7 +3336,17 @@ function renderKPIs(monthData) {
   // 2026-12-16 (Tomer): the Goal Tracker's Discounts excludes the TikTok platform
   // discounts (TikTok pays), which sit below the Discounts Breakdown's Total.
   const ttPlatformAmt = (() => { const v = discountView(monthData); return v && v.platform && typeof v.platform.discount_value === 'number' ? v.platform.discount_value : 0; })();
-  const kpisShown = monthData.kpis.map(k => k.label === 'Discounts' && typeof k.actual === 'number' ? { ...k, actual: k.actual - ttPlatformAmt } : k);
+  // 2026-12-16 (Tomer): the % Discount Ratio is the same discounts ÷ Gross Sales.
+  const kpiGrossSales = monthData.kpis.find(k => k.label === 'Gross Sales');
+  const kpiDiscounts = monthData.kpis.find(k => k.label === 'Discounts');
+  const kpisShown = monthData.kpis.map(k => {
+    if (k.label === 'Discounts' && typeof k.actual === 'number') return { ...k, actual: k.actual - ttPlatformAmt };
+    if (k.label === '% Discount Ratio' && kpiGrossSales && typeof kpiGrossSales.actual === 'number' && kpiGrossSales.actual > 0 && kpiDiscounts && typeof kpiDiscounts.actual === 'number') {
+      const ratio = (kpiDiscounts.actual - ttPlatformAmt) / kpiGrossSales.actual;
+      return { ...k, actual: ratio, pct_of_goal: k.goal > 0 ? ratio / k.goal : null };
+    }
+    return k;
+  });
   const custGross = monthData.customer_gross || null;
   kpisShown.filter(k => !inHeadline.has(k.label)).forEach(k => {
     const tile = document.createElement('div');
