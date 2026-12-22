@@ -1329,7 +1329,8 @@ function mergeLiveIntoMonthData(monthData, live, site) {
     const mom = shopAov ? (live.mom && live.mom.aov_change !== undefined ? live.mom.aov_change : null) : k.label === 'AOV' ? aovMom : (map.change && live.mom ? live.mom[map.change] : k.mom);
     const goal = k.goal;
     const pct_of_goal = (goal !== null && goal !== undefined && goal !== 0) ? actual / goal : null;
-    return Object.assign({}, k, { actual, yoy, mom, pct_of_goal, no_data: false }, k.label === 'AOV' ? { shopify_aov: shopAov } : {});
+    // 2026-12-21 (Tomer): ND.COM's headline AOV is (Gross Sales − Discounts) ÷ Orders, not Shopify's figure.
+    return Object.assign({}, k, { actual, yoy, mom, pct_of_goal, no_data: false }, k.label === 'AOV' ? { shopify_aov: shopAov && site !== 'com' } : {});
   });
 
   const totalGross = live.kpis.gross_sales || 0;
@@ -2933,7 +2934,10 @@ function aovOnShopifyBasis(md) {
   const find = (l) => md.kpis.find(k => k.label === l);
   const g = find('Gross Sales'), d = find('Discounts'), o = find('Number of Orders'), a = find('AOV');
   if (!a || !g || !o || g.no_data || o.no_data || !(o.actual > 0) || typeof g.actual !== 'number') return md;
-  const disc = d && !d.no_data && typeof d.actual === 'number' ? Math.abs(d.actual) : 0;
+  // 2026-12-21 (Tomer): the TikTok platform and price discounts are left out (as in the Goal Tracker's Discounts).
+  const dv = discountView(md);
+  const ttOut = dv ? (dv.platform && typeof dv.platform.discount_value === 'number' ? dv.platform.discount_value : 0) + (typeof dv.price_nd === 'number' ? dv.price_nd : 0) : 0;
+  const disc = d && !d.no_data && typeof d.actual === 'number' ? Math.max(0, Math.abs(d.actual) - ttOut) : 0;
   const goal = g.goal && o.goal ? (g.goal - (d && d.goal ? Math.abs(d.goal) : 0)) / o.goal : null;
   // prior-period AOV from the prior Gross Sales, Discounts and Orders implied
   // by their own changes (value ÷ (1 + change)).
@@ -3343,13 +3347,14 @@ function renderKPIs(monthData) {
   // 2026-12-16 (Tomer): the Goal Tracker's Discounts excludes the TikTok platform
   // discounts (TikTok pays), which sit below the Discounts Breakdown's Total.
   const ttPlatformAmt = (() => { const v = discountView(monthData); return v && v.platform && typeof v.platform.discount_value === 'number' ? v.platform.discount_value : 0; })();
+  const ttPriceAmt = (() => { const v = discountView(monthData); return v && typeof v.price_nd === 'number' ? v.price_nd : 0; })();
   // 2026-12-16 (Tomer): the % Discount Ratio is the same discounts ÷ Gross Sales.
   const kpiGrossSales = monthData.kpis.find(k => k.label === 'Gross Sales');
   const kpiDiscounts = monthData.kpis.find(k => k.label === 'Discounts');
   const kpisShown = monthData.kpis.map(k => {
-    if (k.label === 'Discounts' && typeof k.actual === 'number') return { ...k, actual: k.actual - ttPlatformAmt };
+    if (k.label === 'Discounts' && typeof k.actual === 'number') return { ...k, actual: k.actual - ttPlatformAmt - ttPriceAmt };
     if (k.label === '% Discount Ratio' && kpiGrossSales && typeof kpiGrossSales.actual === 'number' && kpiGrossSales.actual > 0 && kpiDiscounts && typeof kpiDiscounts.actual === 'number') {
-      const ratio = (kpiDiscounts.actual - ttPlatformAmt) / kpiGrossSales.actual;
+      const ratio = (kpiDiscounts.actual - ttPlatformAmt - ttPriceAmt) / kpiGrossSales.actual;
       return { ...k, actual: ratio, pct_of_goal: k.goal > 0 ? ratio / k.goal : null };
     }
     return k;
@@ -3433,44 +3438,13 @@ function renderKPIs(monthData) {
     `;
     grid.appendChild(tile);
   });
-  const ct = combinedNetTile(monthData);
-  if (ct) grid.appendChild(ct);
   const rt = retentionTile();
   if (rt) grid.appendChild(rt);
 }
 
-// Net Sales + TikTok platform discounts (2026-11-18, Tomer: first "Create a
-// new box … that will include TikTok net sales + Net sales … in the Goal
-// Tracker", then the same day: "replace with Net sales + TikTok platform
-// discounts (TikTok pays)"). Net Sales = the headline's Shopify Net Sales,
-// which has TikTok's vouchers taken off as discounts although TikTok pays
-// them back to ND; the box adds them back. TikTok platform discounts = the
-// line under the Discounts Breakdown's Total (discountView → platform).
-// ND.COM and All Sites. No YoY / MoM: the prior periods' platform discounts
-// aren't loaded with this period.
-function combinedNetTile(monthData) {
-  if (state.site !== 'com' && state.site !== 'all') return null;
-  const netK = (monthData.kpis || []).find(k => k.label === 'Net Sales');
-  if (!netK || netK.no_data || typeof netK.actual !== 'number') return null;
-  const view = discountView(monthData);
-  const platform = view && view.platform && typeof view.platform.discount_value === 'number' ? view.platform.discount_value : null;
-  const tile = document.createElement('div');
-  tile.className = 'kpi-tile' + (platform === null ? ' no-data' : '');
-  const label = 'Net Sales + TikTok Platform Discounts';
-  const tip = 'Net Sales (Shopify, as in the headline) + TikTok platform discounts (TikTok pays) — TikTok’s vouchers on TikTok Shop orders, which Shopify counts as discounts but TikTok pays back to ND in its settlement (the line under the Discounts Breakdown’s Total).';
-  if (platform === null) {
-    tile.innerHTML = `<div class="kpi-top"><span class="kpi-label" title="${escText(tip)}">${label}</span></div>
-      <div class="kpi-value" style="font-size:13px;color:var(--text-muted);font-weight:500">${monthData.discount_split ? 'No TikTok platform discounts split for this period yet' : 'The Discounts Breakdown for this period isn’t loaded yet — click Sync'}</div>`;
-    return tile;
-  }
-  const total = netK.actual + platform;
-  tile.innerHTML = `
-      <div class="kpi-top"><span class="kpi-label" title="${escText(tip)}">${label}</span></div>
-      <div class="kpi-mom-row"></div>
-      <div class="kpi-value" title="${escText(fmtTileExact(total, 'currency-cents'))}">${fmtTile(total, 'currency-cents')}</div>
-      <div class="kpi-goal-line">Net Sales ${fmtVal(netK.actual, 'currency-full')} + TikTok platform discounts (TikTok pays) ${fmtVal(platform, 'currency-full')}</div>`;
-  return tile;
-}
+// 2026-12-21 (Tomer): ND.COM's Net Sales already adds the TikTok platform
+// discounts back, so the separate "Net Sales + TikTok Platform Discounts" tile
+// (which added them a second time) is retired.
 
 // Retention Rate (2026-11-16, Tomer: "on the Goal Tracker add retention rate
 // Box"; he chose "Past customers who came back"): of the customers who bought
@@ -8069,7 +8043,12 @@ function discountView(md) {
   // discounts (ND pays) are separate lines.
   const tks = take('tiktok_seller'), tkp = take('tiktok_price');
   if (tks) tks.b.items.push({ ...tks.it, key: 'tiktok_nd', label: 'TikTok seller discounts (ND pays)' });
-  if (tkp) tkp.b.items.push({ ...tkp.it, key: 'tiktok_price', label: 'TikTok product price discounts (ND pays)' });
+  // 2026-12-21 (Tomer): the product price discounts (ND pays) don't belong in
+  // the Discounts Breakdown. Out of its bucket and its Total; Shopify still
+  // books them as discounts, so price_nd is taken off the Goal Tracker
+  // Discounts, Net Sales and the P&L sheet's Discounts row.
+  const priceND = tkp ? num(tkp.it.discount_value) : 0;
+  if (tkp) sub(total, tkp.it, { orders: 0 });
   // 2026-12-08 (Tomer): Other order offers go under Other manual discounts.
   const mo = take('manual'), oo = take('offers');
   const parts = [mo, oo].filter(Boolean);
@@ -8125,7 +8104,7 @@ function discountView(md) {
   const platformAmt = platform ? num(platform.discount_value) : 0;
   let reconciliation = null;
   if (typeof md.discounts_total_abs === 'number') {
-    const target = md.discounts_total_abs - platformAmt;
+    const target = md.discounts_total_abs - platformAmt - priceND;
     const oItems = [];
     const TOP_CODES = 15;
     codeItems.slice(0, TOP_CODES).forEach(i => oItems.push({ ...i, label: i.key === 'codes' ? 'Other discount codes' : i.label }));
@@ -8162,7 +8141,7 @@ function discountView(md) {
     reconciliation = other - explained;
   }
   total.discount_value = sumBuckets();
-  return { sp: { ...sp0, buckets, total }, platform, creator, total: total.discount_value, reconciliation };
+  return { sp: { ...sp0, buckets, total }, platform, creator, price_nd: priceND, total: total.discount_value, reconciliation };
 }
 function renderDiscountSplit(monthData) {
   const view = discountView(monthData);
