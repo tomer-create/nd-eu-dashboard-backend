@@ -1831,7 +1831,11 @@ function getSingleSiteMonthData(site, month) {
     if (!cached.scaled || cached.scaledSig !== sig) { const r = scaleSheetForRange(cached.data, month, site); cached.scaled = r.data; cached.scaledSig = r.sig; }
     liveData = cached.scaled;
   }
-  const built = applyProfitRule(applyPpcFeeRule(site, applyCollabsSpendRule(site, applyPickPackRule(site, applyCogsRule(site, cached ? mergeLiveIntoMonthData(base, liveData, site) : base)))));
+  const built0 = applyProfitRule(applyPpcFeeRule(site, applyCollabsSpendRule(site, applyPickPackRule(site, applyCogsRule(site, cached ? mergeLiveIntoMonthData(base, liveData, site) : base)))), site, month);
+  // 2026-12-22 (Tomer): ND.COM Profit = Net Sales − Other Costs − Total Marketing Spend, as the page shows them
+  // (the month in progress; closed months keep the P&L sheet's costs).
+  const built = (site === 'com' && cached && !built0.profit_live && !built0.pnl_closed && mktSpendShown && mktSpendShown.view === 'com|' + month)
+    ? applyProfitRule(Object.assign({}, built0, { profit_live: true }), site, month) : built0;
   return (site === 'com' && !cached) ? applyComHistPlatform(built, month) : built;
 }
 // 2026-12-22 (Tomer: "for ND.COM and only for this board change all the net
@@ -1850,6 +1854,7 @@ function applyComHistPlatform(md, month) {
   const prevPlat = prev && !liveCache['com|' + prev] && typeof comHistPlat[prev] === 'number' ? comHistPlat[prev] : 0;
   const gross = (() => { const k = md.kpis.find(x => x.label === 'Gross Sales'); return k && typeof k.actual === 'number' ? k.actual : null; })();
   const pct = (a, g) => (g > 0 ? a / g : null);
+  const discOld = (() => { const k = md.kpis.find(x => x.label === 'Discounts'); return k && typeof k.actual === 'number' && !k.no_data ? Math.abs(k.actual) : null; })();
   const mom = (k, add, prevAdd) => {
     if (typeof k.mom !== 'number' || typeof k.actual !== 'number') return k.mom;
     const priorOld = k.actual / (1 + k.mom);
@@ -1860,6 +1865,10 @@ function applyComHistPlatform(md, month) {
   const kpis = md.kpis.map(k => {
     if (k.label === 'Net Sales' && typeof k.actual === 'number' && !k.no_data)
       return Object.assign({}, k, { actual: k.actual + plat, mom: mom(k, plat, prevPlat), pct_of_goal: pct(k.actual + plat, k.goal) });
+    if (k.label === 'Discounts' && typeof k.actual === 'number' && !k.no_data)
+      return Object.assign({}, k, { actual: k.actual - plat, mom: mom(k, -plat, -prevPlat), pct_of_goal: pct(k.actual - plat, k.goal) });
+    if (k.label === '% Discount Ratio' && gross && typeof discOld === 'number')
+      return Object.assign({}, k, { actual: (discOld - plat) / gross, pct_of_goal: pct((discOld - plat) / gross, k.goal) });
     if (k.label === 'Profit' && typeof k.actual === 'number' && !k.no_data) {
       profitNew = k.actual + plat;
       return Object.assign({}, k, { actual: profitNew, mom: mom(k, plat, prevPlat), pct_of_goal: pct(profitNew, k.goal) });
@@ -1947,7 +1956,11 @@ async function buildSheetFeed(site, start, end) {
   const kv = l => { const k = (md.kpis || []).find(x => x.label === l); return k && !k.no_data && typeof k.actual === 'number' ? k.actual : null; };
   if (kv('Gross Sales') !== null) values[5] = r2(kv('Gross Sales'));
   if (kv('Returns') !== null) values[7] = -r2(kv('Returns'));
-  if (kv('Discounts') !== null) values[8] = -r2(kv('Discounts'));
+  if (kv('Discounts') !== null) {
+    const fv = site === 'com' ? discountView(md) : null;
+    const platAmt = fv && fv.platform && typeof fv.platform.discount_value === 'number' ? fv.platform.discount_value : 0;
+    values[8] = -r2(kv('Discounts') - platAmt);
+  }
   if (kv('Number of Orders') !== null) values[17] = Math.round(kv('Number of Orders'));
   (md.channels || []).filter(c => !c.no_data).forEach(c => {
     if (SHEET_FEED_REV_ROWS[c.label] && typeof c.revenue_actual === 'number') values[SHEET_FEED_REV_ROWS[c.label]] = r2(c.revenue_actual);
@@ -1981,7 +1994,9 @@ async function buildSheetFeed(site, start, end) {
   return { site, month: mKey, start, end, values, formulas, notes, check: { net_sales: r2(kv('Net Sales') || 0), gross_sales: r2(kv('Gross Sales') || 0) } };
 }
 const TX_FEE_KEYS_FEED = { referral_fee: 1, transaction_fee: 1, platform_commission: 1 };
-function applyProfitRule(md) {
+// Total Marketing Spend as the Marketing & Sales Channel Performance tile shows it (set by renderChannels).
+let mktSpendShown = null;
+function applyProfitRule(md, site, month) {
   if (!md || !md.profit_live || !Array.isArray(md.kpis)) return md;
   const kv = (l) => { const k = md.kpis.find(x => x.label === l); return k && !k.no_data && typeof k.actual === 'number' ? k.actual : null; };
   const net = kv('Net Sales'), gross = kv('Gross Sales');
@@ -1994,7 +2009,9 @@ function applyProfitRule(md) {
     cost = pc.total_cost - pc.product_cost + (pcLine.actual || 0);
   } else {
     if (!oc.length) return md;
-    cost = oc.reduce((t, o) => t + (o.actual || 0), 0) + (md.channels || []).filter(c => !c.no_data).reduce((t, c) => t + (c.spend_actual || 0), 0);
+    // 2026-12-22 (Tomer): ND.COM Profit = Net Sales − Other Costs − Total Marketing Spend, both as the page shows them.
+    const mktShown = site === 'com' && month && mktSpendShown && mktSpendShown.view === 'com|' + month ? mktSpendShown.total : null;
+    cost = oc.reduce((t, o) => t + (o.actual || 0), 0) + (mktShown !== null ? mktShown : (md.channels || []).filter(c => !c.no_data).reduce((t, c) => t + (c.spend_actual || 0), 0));
   }
   const profit = net - cost;
   const margin = gross ? profit / gross : null;
@@ -2582,10 +2599,37 @@ function combineMonthDatas(entries, opts) {
 
   const netActual = rawByLabel['Net Sales'].actual, netGoal = rawByLabel['Net Sales'].goal;
   const ordersActual = rawByLabel['Number of Orders'].actual, ordersGoal = rawByLabel['Number of Orders'].goal;
-  rawByLabel['AOV'].actual = ordersActual ? netActual / ordersActual : null;
   rawByLabel['AOV'].goal = ordersGoal ? netGoal / ordersGoal : null;
-  rawByLabel['AOV'].yoy = deriveRatioYoY(entries, m => m['Net Sales'], m => m['Number of Orders'], true, false);
-  rawByLabel['AOV'].mom = isYTD ? null : deriveRatioChange(entries, m => m['Net Sales'], m => m['Number of Orders'], true, false, 'mom');
+  // 2026-12-22 (Tomer): AOV = (Gross Sales − Discounts) ÷ Orders, summed over every month / site in the view.
+  {
+    const aovChange = (field) => {
+      let cn = 0, cd = 0, pn = 0, pd = 0, any = false;
+      entries.forEach(e => {
+        const kb = {}; e.monthData.kpis.forEach(k => kb[k.label] = k);
+        const gk = kb['Gross Sales'], ok = kb['Number of Orders'], dk = kb['Discounts'];
+        if (!gk || !ok || gk.no_data || ok.no_data) return;
+        const gc = gk[field], oc = ok[field], dc = dk ? dk[field] : null, disc = aovDiscOf(e.monthData);
+        if (gc == null || oc == null || (1 + gc) === 0 || (1 + oc) === 0) return;
+        if (disc && (dc == null || (1 + dc) === 0)) return;
+        any = true;
+        cn += (gk.actual - disc) * e.fx; cd += ok.actual;
+        pn += (gk.actual / (1 + gc) - (disc ? disc / (1 + dc) : 0)) * e.fx; pd += ok.actual / (1 + oc);
+      });
+      if (!any || !cd || !pd || !pn) return null;
+      return (cn / cd) / (pn / pd) - 1;
+    };
+    let num = 0, den = 0;
+    entries.forEach(e => {
+      const kb = {}; e.monthData.kpis.forEach(k => kb[k.label] = k);
+      const gk = kb['Gross Sales'], ok = kb['Number of Orders'];
+      if (!gk || !ok || gk.no_data || ok.no_data || !(ok.actual > 0) || typeof gk.actual !== 'number') return;
+      num += (gk.actual - aovDiscOf(e.monthData)) * e.fx; den += ok.actual;
+    });
+    rawByLabel['AOV'].actual = den ? num / den : (ordersActual ? netActual / ordersActual : null);
+    rawByLabel['AOV'].yoy = aovChange('yoy');
+    rawByLabel['AOV'].mom = isYTD ? null : aovChange('mom');
+    rawByLabel['AOV'].aov_combined = !!den;
+  }
 
   const discActual = rawByLabel['Discounts'].actual, discGoal = rawByLabel['Discounts'].goal;
   rawByLabel['% Discount Ratio'].actual = grossActual ? discActual / grossActual : null;
@@ -2634,7 +2678,7 @@ function combineMonthDatas(entries, opts) {
     const r = rawByLabel[label];
     const pct_of_goal = (r.goal !== null && r.goal !== undefined && r.goal > 0) ? r.actual / r.goal : null;
     const met_goal = (typeof r.goal === 'number' && r.goal <= 0 && typeof r.actual === 'number') ? (r.higher_is_better === false ? r.actual <= r.goal : r.actual >= r.goal) : null;
-    return { label, actual: r.actual, goal: r.goal, fmt: r.fmt, higher_is_better: r.higher_is_better, pct_of_goal, yoy: r.yoy, mom: r.mom, no_data: r.no_data, met_goal };
+    return { label, actual: r.actual, goal: r.goal, fmt: r.fmt, higher_is_better: r.higher_is_better, pct_of_goal, yoy: r.yoy, mom: r.mom, no_data: r.no_data, met_goal, ...(r.aov_combined ? { aov_combined: true } : {}) };
   });
   const partialLabels = labels.filter(l => rawByLabel[l].partial && !rawByLabel[l].no_data);
 
@@ -2981,15 +3025,21 @@ function applyQoQ(q, sites, cur) {
 // copies — is computed with the same formula from Gross Sales, Discounts
 // and Orders. The goal is put on the same basis from the P&L sheet's goals
 // for those three (the sheet's own "Avg. Cart Value" is Net Sales ÷ Orders).
+// 2026-12-22 (Tomer): YTD / quarter / all-sites AOV follow the same Shopify basis as each month: (Gross Sales − Discounts) ÷ Orders.
+// aovDiscOf(md) is the discount amount that basis subtracts for one month's data (the TikTok platform and price lines left out, as in aovOnShopifyBasis).
+function aovDiscOf(md) {
+  const d = (md.kpis || []).find(k => k.label === 'Discounts');
+  const dv = discountView(md);
+  const ttOut = dv ? (dv.platform && typeof dv.platform.discount_value === 'number' ? dv.platform.discount_value : 0) + (typeof dv.price_nd === 'number' ? dv.price_nd : 0) : 0;
+  return d && !d.no_data && typeof d.actual === 'number' ? Math.max(0, Math.abs(d.actual) - ttOut) : 0;
+}
 function aovOnShopifyBasis(md) {
   if (!md || !md.kpis) return md;
   const find = (l) => md.kpis.find(k => k.label === l);
   const g = find('Gross Sales'), d = find('Discounts'), o = find('Number of Orders'), a = find('AOV');
   if (!a || !g || !o || g.no_data || o.no_data || !(o.actual > 0) || typeof g.actual !== 'number') return md;
   // 2026-12-21 (Tomer): the TikTok platform and price discounts are left out (as in the Goal Tracker's Discounts).
-  const dv = discountView(md);
-  const ttOut = dv ? (dv.platform && typeof dv.platform.discount_value === 'number' ? dv.platform.discount_value : 0) + (typeof dv.price_nd === 'number' ? dv.price_nd : 0) : 0;
-  const disc = d && !d.no_data && typeof d.actual === 'number' ? Math.max(0, Math.abs(d.actual) - ttOut) : 0;
+  const disc = aovDiscOf(md);
   const goal = g.goal && o.goal ? (g.goal - (d && d.goal ? Math.abs(d.goal) : 0)) / o.goal : null;
   // prior-period AOV from the prior Gross Sales, Discounts and Orders implied
   // by their own changes (value ÷ (1 + change)).
@@ -3000,10 +3050,10 @@ function aovOnShopifyBasis(md) {
     const prior = (g.actual / (1 + gc) - (disc ? disc / (1 + dc) : 0)) / (o.actual / (1 + oc));
     return prior ? ((g.actual - disc) / o.actual) / prior - 1 : null;
   };
-  const na = a.shopify_aov
+  const na = (a.shopify_aov || a.aov_combined)
     ? Object.assign({}, a, { goal, pct_of_goal: goal ? a.actual / goal : null })
     : Object.assign({}, a, { actual: (g.actual - disc) / o.actual, goal, no_data: false, yoy: change('yoy'), mom: change('mom') });
-  if (!a.shopify_aov) na.pct_of_goal = goal ? na.actual / goal : null;
+  if (!a.shopify_aov && !a.aov_combined) na.pct_of_goal = goal ? na.actual / goal : null;
   return Object.assign({}, md, { kpis: md.kpis.map(k => k === a ? na : k) });
 }
 function getMonthData() { return aovOnShopifyBasis(getMonthDataBase()); }
@@ -3399,14 +3449,13 @@ function renderKPIs(monthData) {
   // 2026-12-16 (Tomer): the Goal Tracker's Discounts excludes the TikTok platform
   // discounts (TikTok pays), which sit below the Discounts Breakdown's Total.
   const ttPlatformAmt = (() => { const v = discountView(monthData); return v && v.platform && typeof v.platform.discount_value === 'number' ? v.platform.discount_value : 0; })();
-  const ttPriceAmt = (() => { const v = discountView(monthData); return v && typeof v.price_nd === 'number' ? v.price_nd : 0; })();
   // 2026-12-16 (Tomer): the % Discount Ratio is the same discounts ÷ Gross Sales.
   const kpiGrossSales = monthData.kpis.find(k => k.label === 'Gross Sales');
   const kpiDiscounts = monthData.kpis.find(k => k.label === 'Discounts');
   const kpisShown = monthData.kpis.map(k => {
-    if (k.label === 'Discounts' && typeof k.actual === 'number') { const shown = k.actual - ttPlatformAmt - ttPriceAmt; return { ...k, actual: shown, pct_of_goal: k.goal > 0 ? shown / k.goal : k.pct_of_goal }; }
+    if (k.label === 'Discounts' && typeof k.actual === 'number') { const shown = k.actual - ttPlatformAmt; return { ...k, actual: shown, pct_of_goal: k.goal > 0 ? shown / k.goal : k.pct_of_goal }; }
     if (k.label === '% Discount Ratio' && kpiGrossSales && typeof kpiGrossSales.actual === 'number' && kpiGrossSales.actual > 0 && kpiDiscounts && typeof kpiDiscounts.actual === 'number') {
-      const ratio = (kpiDiscounts.actual - ttPlatformAmt - ttPriceAmt) / kpiGrossSales.actual;
+      const ratio = (kpiDiscounts.actual - ttPlatformAmt) / kpiGrossSales.actual;
       return { ...k, actual: ratio, pct_of_goal: k.goal > 0 ? ratio / k.goal : null };
     }
     return k;
@@ -3728,8 +3777,8 @@ function paintTtProfitBox() {
     parts: [['Refunds', f.ads.returns], ['Product cost (20% of gross revenue)', f.ads.product], ['Shipping & fulfilment', f.ads.ship], ['TikTok Ads spend', f.ads.spend], ['PPC agency fee (9% of ad spend)', f.ads.agency]],
     expl: 'Revenue: Triple Whale’s TikTok Ads conversion value, the same figure as the TikTok Ads row above. Costs: refunds, product cost, shipping & fulfilment, TikTok Ads spend and the PPC agency fee, plus this row’s share of the transaction fee and the TikTok platform fees (smart promotion fee and GMV Max ad fee, TikTok’s campaign fees for TikTok Ads).' });
   // 2026-12-16 (Tomer): TikTok Affiliates also carries refunds, product cost and shipping & fulfilment, as TikTok Ads does.
-  if (f.aff) rows.push({ key: 'aff', name: 'TikTok Affiliates', R: affR, base: a.cost + (f.aff.returns || 0) + (f.aff.product || 0) + (f.aff.ship || 0), ad: 0,
-    parts: [['Refunds', f.aff.returns], ['Product cost (20% of gross revenue)', f.aff.product], ['Shipping & fulfilment', f.aff.ship], ['Affiliate commission (TikTok settlement)', a.parts ? a.parts.commission : null], ['Samples (TikTok Gifting)', a.parts ? a.parts.samples : null], ['Affiliate commission, samples & sample shipping', a.parts ? null : a.cost]],
+  if (f.aff) rows.push({ key: 'aff', name: 'TikTok Affiliates', R: affR, base: costOf(f.aff), ad: 0,
+    parts: [['Refunds', f.aff.returns], ['Product cost (20% of gross revenue)', f.aff.product], ['Shipping & fulfilment', f.aff.ship], ['Affiliate commission (TikTok settlement)', a.parts ? a.parts.commission : null], ['Samples (TikTok Gifting)', a.parts ? a.parts.samples : null], ['Sample shipping', a.parts ? (f.aff.spend || 0) - (a.parts.commission || 0) - (a.parts.samples || 0) : null], ['Affiliate commission, samples & sample shipping', a.parts ? null : f.aff.spend]],
     expl: 'Revenue: TikTok Gross Sales − TikTok Ads revenue (the TikTok Affiliates figure everywhere on the dashboard). Costs: refunds, product cost (20% of revenue), shipping & fulfilment, affiliate commission, samples (TikTok Gifting) and sample shipping, plus this row’s share of the transaction fee.' });
   if (!rows.length) {
     box.innerHTML = `<div class="tt-note">No channel revenue for TikTok Ads or TikTok Affiliates in this period.</div>`;
@@ -4260,7 +4309,6 @@ function renderTikTokShop(monthData, opts = {}) {
   }
   if (scAds) ovl = { v: 0, est: false, measured: 0 }; // Affiliate = gross − Ads, so nothing is counted twice
   const overlap = ovl.v;
-  const overlapEstimated = ovl.est;
   // 2026-10-08 per Tomer: the TikTok Ads row must equal TikTok Ads in
   // Section 4 (Marketing & Sales Channel Performance), so it always shows
   // Triple Whale's full conversion value. The overlap (affiliate orders that
@@ -4630,7 +4678,8 @@ function renderTikTokShop(monthData, opts = {}) {
     const aovShown = al ? aovNet(al, 'cur') : null;
     return { aov: aovShown, rev: m && m.aov !== null ? al.rev * al.nr : 0, orders: al.orders,
       gross: al.rev, yoy: cy.rev ?? null, mom: cm.rev ?? null, partial, api: !!(aff && aff.creator_src === 'api'), overlap: ovlShown || 0, commission: commApi, cost: affCost,
-      tiktok_orders: aff && aff.creator_src === 'api' && typeof aff.creator_orders === 'number' ? aff.creator_orders : null };
+      tiktok_orders: aff && aff.creator_src === 'api' && typeof aff.creator_orders === 'number' ? aff.creator_orders : null,
+      total_orders: typeof ttOrdersShown === 'number' ? ttOrdersShown : null };
   }
   const sDiscR = storeDiscRate(monthData);
   const ttDiscR = ttProdDiscRate(monthData) || sDiscR;
@@ -4643,11 +4692,7 @@ function renderTikTokShop(monthData, opts = {}) {
   // Organic = what is left of Gross Sales after TikTok Ads and Affiliate, on the gross-sales basis.
   // 2026-12-16 (Tomer): the TikTok Ads revenue is the same figure as TikTok Ads in the channel table, so it is not scaled to gross.
   const shownRev = (l) => (l.name === 'TikTok Ads' || l.name === 'Affiliate') ? (l.rev || 0) : (l.rev || 0) * grossK;
-  const comboRow = (l) => l.overlapLine ? `<tr class="tt-ovl-row">
-      <td><span class="tt-src-name"><i style="background:transparent;border:1px dashed var(--text-muted)"></i>Counted by both</span><div class="tt-rc-sub">orders in both TikTok Ads and Affiliate — counted once${overlapEstimated ? ' (partly estimated)' : ''}</div></td>
-      <td>−${fmtVal(-l.rev * grossK, 'currency-full')}<div class="tt-rc-sub">${grossBase ? fmtVal(-l.rev * grossK / grossBase, 'percent') + ' of gross sales' : ''}</div></td>
-      <td>${dash('')}</td><td>${dash('')}</td><td>${dash('')}</td><td>${dash('Already counted in TikTok Ads and Affiliate')}</td>
-    </tr>` : `<tr>
+  const comboRow = (l) => `<tr>
       <td><span class="tt-src-name"><i style="background:${l.color}"></i>${l.name}</span>
         <span class="tt-rc-bars" aria-hidden="true"><span class="tt-rc-rev" style="width:${barW(l.rev)}%;background:${l.color}"></span><span class="tt-rc-cost" style="width:${barW(l.cost)}%"></span></span></td>
       <td>${l.name === 'Organic' ? fmtVal(Math.max(0, remainGross), 'currency-full') : fmtVal(shownRev(l), 'currency-full')}<div class="tt-rc-sub">${l.name === 'Organic' ? (remainGross < 0 ? `Remaining is ${fmtVal(remainGross, 'currency-full')} after TikTok Ads and Affiliate (their overlap)` : `Remaining after TikTok Ads and Affiliate · ${grossBase ? fmtVal(Math.max(0, remainGross) / grossBase, 'percent') : '—'} of gross sales`) : (grossBase ? fmtVal(shownRev(l) / grossBase, 'percent') + ' of gross sales' : '')}</div>${rcChg(l, 'rev')}</td>
@@ -5441,7 +5486,7 @@ function c4TikTokAffiliatesLive(md) {
   // (2026-10-29, Tomer). Only when the TikTok Ads row is there too.
   const hasAds = md.channels.some(x => x.label === 'TikTok Ads' && !x.no_data);
   const overlap = hasAds && f.overlap > 0.5 ? f.overlap : 0;
-  return Object.assign({}, md, { channels, c4_tt_overlap: overlap, c4_tt_aff: typeof f.tiktok_orders === 'number' ? { orders: f.tiktok_orders, aov: f.aov } : undefined });
+  return Object.assign({}, md, { channels, c4_tt_overlap: overlap, c4_tt_aff: typeof f.tiktok_orders === 'number' ? { orders: f.tiktok_orders, aov: f.aov, total_orders: f.total_orders } : undefined });
 }
 // TikTok Affiliates Avg order for Section 4 (2026-10-21): the TikTok Shop
 // section's Affiliate line for ND.COM in the period on screen (All Sites:
@@ -5739,11 +5784,21 @@ function renderChannels(monthData) {
     rows.forEach(r => map.set(r.ch, { n: r.f, est: r.o.est }));
     return map;
   };
+  // 2026-12-22 (Tomer): Affiliate orders = TikTok's total orders − the TikTok Ads orders shown here, so the two rows add up to TikTok's total.
+  const c4RowByLabel = (label) => { for (const g of grouped) { const j = g.chans.findIndex(c => c.label === label); if (j >= 0) return chsByKey[g.key][j]; } return null; };
+  const c4RowLabel = (ch) => { for (const g of grouped) { const j = chsByKey[g.key].indexOf(ch); if (j >= 0) return g.chans[j].label; } return null; };
   const c4OrdersOf = (ch) => {
     const raw = c4OrdRaw(ch);
     if (!raw) return null;
     const m = c4OrdScaleFor();
-    return m && m.has(ch) ? m.get(ch) : raw;
+    const base = m && m.has(ch) ? m.get(ch) : raw;
+    const ttTot = monthData.c4_tt_aff && monthData.c4_tt_aff.total_orders;
+    if (ttTot > 0 && c4RowLabel(ch) === 'TikTok Affiliates') {
+      const adsCh = c4RowByLabel('TikTok Ads');
+      const ao = adsCh ? c4OrdRaw(adsCh) : null;
+      if (ao) { const am = m && m.has(adsCh) ? m.get(adsCh) : ao; return { n: Math.max(0, ttTot - am.n), est: false }; }
+    }
+    return base;
   };
   const c4OrdersCell = (ch) => {
     if (chgLoading && !(ch.aovOrders > 0)) return '<span class="c4-dim">…</span>';
@@ -6082,6 +6137,7 @@ function renderChannels(monthData) {
   }
 
   const totSpendActual = dataChannels.reduce((s,c) => s + (c.spend_actual||0), 0);
+  { const next = { view: state.site + '|' + state.month, total: totSpendActual }; const same = !!mktSpendShown && mktSpendShown.view === next.view && Math.abs(mktSpendShown.total - next.total) < 0.5; mktSpendShown = next; if (!same && state.site === 'com') setTimeout(render, 0); }
   const totSpendGoal = dataChannels.reduce((s,c) => s + (c.spend_goal||0), 0);
   // The TikTok Ads / TikTok Affiliates overlap is in both rows — taken off the
   // Total once, so it still equals Gross Sales.
@@ -7731,7 +7787,7 @@ function renderHeadline(dCur, dLy) {
       chart = `<div class="hl-chart"><div class="hl-none">Loading daily figures…</div></div>`;
     } else {
       const w = goalPct === null ? 0 : Math.max(0, Math.min(goalPct * 100, 100));
-      chart = `<div class="hl-chart"><div class="hl-none">${goalPct !== null ? `<div class="hl-goalbar"><i class="${goalCls}" style="width:${w.toFixed(1)}%"></i></div>` : ''}<span>${h.series ? '' : (isRangeKey(state.month) ? 'P&L sheet costs spread by day' : (h.label === 'Profit' ? 'Net Sales − total costs' : 'Monthly figure (P&L sheet)'))}</span></div></div>`;
+      chart = `<div class="hl-chart"><div class="hl-none">${goalPct !== null ? `<div class="hl-goalbar"><i class="${goalCls}" style="width:${w.toFixed(1)}%"></i></div>` : ''}<span>${h.series ? '' : (isRangeKey(state.month) ? 'P&L sheet costs spread by day' : (h.label === 'Profit' ? 'Net Sales − Other Costs − Marketing Spend' : 'Monthly figure (P&L sheet)'))}</span></div></div>`;
     }
     return `<div class="hl-card">
       <div class="hl-top"><span class="hl-label">${h.short}</span></div>
@@ -8156,7 +8212,7 @@ function discountView(md) {
   const platformAmt = platform ? num(platform.discount_value) : 0;
   let reconciliation = null;
   if (typeof md.discounts_total_abs === 'number') {
-    const target = md.discounts_total_abs - platformAmt - priceND;
+    const target = md.discounts_total_abs - platformAmt; // 2026-12-22: the lines tie to this within $3; subtracting the price discounts again made a −$75.6K "rounding" line
     const oItems = [];
     const TOP_CODES = 15;
     codeItems.slice(0, TOP_CODES).forEach(i => oItems.push({ ...i, label: i.key === 'codes' ? 'Other discount codes' : i.label }));
