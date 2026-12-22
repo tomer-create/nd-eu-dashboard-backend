@@ -259,7 +259,10 @@ const CHANNEL_MAP = [
   // New rows — not present in the dashboard's existing P&L-sourced Section 4
   // data for any site/month yet. The frontend merge adds these as brand new
   // channel rows the first time a Sync returns data for them.
-  { ids: ['openai-ads'], label: 'ChatGPT Ads', cv: 'pixel' },
+  // ChatGPT Ads revenue = the platform's own CV via Triple Whale (channel-reported
+  // conversion value) — 2026-12-22, Tomer: "for ChatGPT Ads revenue use the
+  // platform CV from triple whale". Was Pixel CV (Last Click).
+  { ids: ['openai-ads'], label: 'ChatGPT Ads', cv: 'channel' },
   { ids: ['impact'], label: 'impact.com', cv: 'channel' },
   // Snapchat has used Channel CV since 2026-08-31 already (see DATA MODEL
   // note above) — re-confirmed still correct 2026-09-07 when Tomer asked for
