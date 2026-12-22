@@ -1831,7 +1831,59 @@ function getSingleSiteMonthData(site, month) {
     if (!cached.scaled || cached.scaledSig !== sig) { const r = scaleSheetForRange(cached.data, month, site); cached.scaled = r.data; cached.scaledSig = r.sig; }
     liveData = cached.scaled;
   }
-  return applyProfitRule(applyPpcFeeRule(site, applyCollabsSpendRule(site, applyPickPackRule(site, applyCogsRule(site, cached ? mergeLiveIntoMonthData(base, liveData, site) : base)))));
+  const built = applyProfitRule(applyPpcFeeRule(site, applyCollabsSpendRule(site, applyPickPackRule(site, applyCogsRule(site, cached ? mergeLiveIntoMonthData(base, liveData, site) : base)))));
+  return (site === 'com' && !cached) ? applyComHistPlatform(built, month) : built;
+}
+// 2026-12-22 (Tomer: "for ND.COM and only for this board change all the net
+// sales calculation according to what you calculated for this month"): ND.COM
+// Net Sales = Gross − (Discounts − TikTok platform discounts) − Returns. The
+// sheet-only months (Jan–Sep) already equal Gross − Discounts − Returns, so
+// the TikTok platform discounts (TikTok pays them) are added on top. Profit
+// follows (costs are unchanged), Profit Margin stays on Gross Sales, and the
+// MoM of Net Sales / Profit is recomputed with the previous month adjusted too.
+const comHistPlat = {};
+function applyComHistPlatform(md, month) {
+  const plat = comHistPlat[month];
+  if (!md || typeof plat !== 'number' || !plat || !Array.isArray(md.kpis) || md.profit_live || md.com_plat_applied) return md;
+  const months = DATA.meta.months_available;
+  const prev = months[months.indexOf(month) - 1];
+  const prevPlat = prev && !liveCache['com|' + prev] && typeof comHistPlat[prev] === 'number' ? comHistPlat[prev] : 0;
+  const gross = (() => { const k = md.kpis.find(x => x.label === 'Gross Sales'); return k && typeof k.actual === 'number' ? k.actual : null; })();
+  const pct = (a, g) => (g > 0 ? a / g : null);
+  const mom = (k, add, prevAdd) => {
+    if (typeof k.mom !== 'number' || typeof k.actual !== 'number') return k.mom;
+    const priorOld = k.actual / (1 + k.mom);
+    const priorNew = priorOld + prevAdd;
+    return priorNew ? (k.actual + add - priorNew) / Math.abs(priorNew) : k.mom;
+  };
+  let profitNew = null;
+  const kpis = md.kpis.map(k => {
+    if (k.label === 'Net Sales' && typeof k.actual === 'number' && !k.no_data)
+      return Object.assign({}, k, { actual: k.actual + plat, mom: mom(k, plat, prevPlat), pct_of_goal: pct(k.actual + plat, k.goal) });
+    if (k.label === 'Profit' && typeof k.actual === 'number' && !k.no_data) {
+      profitNew = k.actual + plat;
+      return Object.assign({}, k, { actual: profitNew, mom: mom(k, plat, prevPlat), pct_of_goal: pct(profitNew, k.goal) });
+    }
+    return k;
+  });
+  const kpis2 = kpis.map(k => k.label === 'Profit Margin' && profitNew !== null && gross
+    ? Object.assign({}, k, { actual: profitNew / gross, no_data: false, pct_of_goal: pct(profitNew / gross, k.goal) }) : k);
+  return Object.assign({}, md, { kpis: kpis2, com_plat_applied: plat });
+}
+async function loadComHistPlatform() {
+  const base = DATA.sites.com && DATA.sites.com.months;
+  if (!base) return;
+  const todo = DATA.meta.months_available.filter(m => m !== DATA.meta.current_month && base[m] && base[m].has_actual && !liveCache['com|' + m] && comHistPlat[m] === undefined);
+  let changed = false;
+  for (const m of todo) {
+    try {
+      const data = await fetchLiveData('com', m, false);
+      const dv = discountView(mergeLiveIntoMonthData(base[m], data, 'com'));
+      comHistPlat[m] = dv && dv.platform && typeof dv.platform.discount_value === 'number' ? dv.platform.discount_value : 0;
+      changed = true;
+    } catch (e) { /* leave this month on the sheet figure; retried on the next load */ }
+  }
+  if (changed) render();
 }
 // Profit / Profit Margin from the costs the dashboard shows (2026-11-24,
 // Tomer: "check the profit margin looks like the number is incorrect").
@@ -8789,7 +8841,7 @@ applyMobileTableLabels(document.querySelector('.wrap'));
 // this initial auto-sync is already safely a no-op — no separate lock needed.
 // 2026-11-12: as an automatic pull, so it reads the server's shared copy of
 // the month in progress instead of forcing a fresh pull for every viewer.
-performSync({ auto: true, months: syncTargetMonths() }).finally(autoFillClosedMonths);
+performSync({ auto: true, months: syncTargetMonths() }).finally(() => { autoFillClosedMonths(); loadComHistPlatform(); });
 
 // Goals live from the P&L sheet — added 2026-10-12 (Tomer: "the goal October
 // on the ND.COM is wrong"; he chose to read goals live). The goals built
