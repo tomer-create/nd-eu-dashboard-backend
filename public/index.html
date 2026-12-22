@@ -1747,7 +1747,7 @@ function mergeLiveIntoMonthData(monthData, live, site) {
     const gSales = kpiVal('Gross Sales'), dSales = kpiVal('Discounts'), rSales = kpiVal('Returns');
     const ttPlat = (() => { const v = discountView(merged); return v && v.platform && typeof v.platform.discount_value === 'number' ? v.platform.discount_value : 0; })();
     const netNewVal = gSales !== null && dSales !== null && rSales !== null ? gSales - (dSales - ttPlat) - rSales : null;
-    if (netNewVal !== null) merged.kpis = merged.kpis.map(k => k.label === 'Net Sales' ? Object.assign({}, k, { actual: netNewVal, no_data: false }) : k);
+    if (netNewVal !== null) merged.kpis = merged.kpis.map(k => k.label === 'Net Sales' ? Object.assign({}, k, { actual: netNewVal, no_data: false, pct_of_goal: k.goal > 0 ? netNewVal / k.goal : k.pct_of_goal }) : k);
     const netSalesKpi = merged.kpis.find(k => k.label === 'Net Sales');
     const netSales = netNewVal !== null ? netNewVal : (live.kpis.net_sales !== undefined ? live.kpis.net_sales : (netSalesKpi ? netSalesKpi.actual : undefined));
     const grossSalesKpi = merged.kpis.find(k => k.label === 'Gross Sales');
@@ -3404,7 +3404,7 @@ function renderKPIs(monthData) {
   const kpiGrossSales = monthData.kpis.find(k => k.label === 'Gross Sales');
   const kpiDiscounts = monthData.kpis.find(k => k.label === 'Discounts');
   const kpisShown = monthData.kpis.map(k => {
-    if (k.label === 'Discounts' && typeof k.actual === 'number') return { ...k, actual: k.actual - ttPlatformAmt - ttPriceAmt };
+    if (k.label === 'Discounts' && typeof k.actual === 'number') { const shown = k.actual - ttPlatformAmt - ttPriceAmt; return { ...k, actual: shown, pct_of_goal: k.goal > 0 ? shown / k.goal : k.pct_of_goal }; }
     if (k.label === '% Discount Ratio' && kpiGrossSales && typeof kpiGrossSales.actual === 'number' && kpiGrossSales.actual > 0 && kpiDiscounts && typeof kpiDiscounts.actual === 'number') {
       const ratio = (kpiDiscounts.actual - ttPlatformAmt - ttPriceAmt) / kpiGrossSales.actual;
       return { ...k, actual: ratio, pct_of_goal: k.goal > 0 ? ratio / k.goal : null };
@@ -7731,7 +7731,7 @@ function renderHeadline(dCur, dLy) {
       chart = `<div class="hl-chart"><div class="hl-none">Loading daily figures…</div></div>`;
     } else {
       const w = goalPct === null ? 0 : Math.max(0, Math.min(goalPct * 100, 100));
-      chart = `<div class="hl-chart"><div class="hl-none">${goalPct !== null ? `<div class="hl-goalbar"><i class="${goalCls}" style="width:${w.toFixed(1)}%"></i></div>` : ''}<span>${h.series ? '' : (isRangeKey(state.month) ? 'P&L sheet costs spread by day' : 'Monthly figure (P&L sheet)')}</span></div></div>`;
+      chart = `<div class="hl-chart"><div class="hl-none">${goalPct !== null ? `<div class="hl-goalbar"><i class="${goalCls}" style="width:${w.toFixed(1)}%"></i></div>` : ''}<span>${h.series ? '' : (isRangeKey(state.month) ? 'P&L sheet costs spread by day' : (h.label === 'Profit' ? 'Net Sales − total costs' : 'Monthly figure (P&L sheet)'))}</span></div></div>`;
     }
     return `<div class="hl-card">
       <div class="hl-top"><span class="hl-label">${h.short}</span></div>
