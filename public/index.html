@@ -1834,7 +1834,7 @@ function getSingleSiteMonthData(site, month) {
   const built0 = applyProfitRule(applyPpcFeeRule(site, applyCollabsSpendRule(site, applyPickPackRule(site, applyTtDupCosts(site, month, applyCogsRule(site, cached ? mergeLiveIntoMonthData(base, liveData, site) : base))))), site, month);
   // 2026-12-22 (Tomer): ND.COM Profit = Net Sales − Other Costs − Total Marketing Spend, as the page shows them
   // (the month in progress; closed months keep the P&L sheet's costs).
-  const built = (site === 'com' && cached && !built0.profit_live && !built0.pnl_closed && mktSpendShown && mktSpendShown.view === 'com|' + month)
+  const built = (site === 'com' && cached && !built0.profit_live && !built0.pnl_closed && profitBasisFor(site, month))
     ? applyProfitRule(Object.assign({}, built0, { profit_live: true }), site, month) : built0;
   return site === 'com' ? applyComPriorYear((!cached ? applyComHistPlatform(built, month) : built), month) : built;
 }
@@ -2014,17 +2014,30 @@ async function buildSheetFeed(site, start, end) {
 const TX_FEE_KEYS_FEED = { referral_fee: 1, transaction_fee: 1, platform_commission: 1 };
 // Total Marketing Spend as the Marketing & Sales Channel Performance tile shows it (set by renderChannels).
 let mktSpendShown = null;
+// 2026-12-23 (Tomer: "use it only for calculation on back"): the profit basis of each ND.COM month in progress (the
+// final Total Marketing Spend and the TikTok sample cost counted inside it), kept per month so the Profit of that month
+// is the same in the month, quarter, YTD and all-sites views. Written by renderChannels when that month is on screen.
+const profitBasis = {};
+function profitBasisFor(site, month) { return site === 'com' && month ? profitBasis['com|' + month] || null : null; }
+// The month in progress takes TikTok's own settlement for the TikTok Shop Transaction Fee (the figure the TikTok Shop
+// section and the channel table already use) instead of the P&L sheet's cell, which only catches up when the sheet is updated.
+const profitTxFee = {};
 // 2026-12-22 (Tomer: "fix everything" after the TikTok Gifting check): the TikTok Affiliates marketing spend holds
 // commission + samples + sample shipping, so the same samples (Other Costs' TikTok Gifting) and the shipping of the
 // sample orders (inside the US - Shipping Cost line, which is every Shopify order × $11) were deducted twice from Profit.
 // Each is taken off Other Costs here, so Other Costs, Marketing Spend and Profit add up without a duplicate.
 function applyTtDupCosts(site, month, md) {
   if (site !== 'com' || !md || !Array.isArray(md.other_costs) || md.pnl_closed) return md;
-  const d = mktSpendShown && mktSpendShown.view === 'com|' + month ? mktSpendShown.dup : null;
-  if (!d || (!d.samples && !d.ship)) return md;
+  const pb = profitBasisFor(site, month), d = pb ? pb.dup : { samples: 0, ship: 0 };
+  const fee = typeof profitTxFee['com|' + month] === 'number' ? profitTxFee['com|' + month] : null;
+  if ((!d || (!d.samples && !d.ship)) && fee === null) return md;
   let delta = 0;
   const out = Object.assign({}, md);
   out.other_costs = md.other_costs.map(o => {
+    if (o.label === 'TikTok Shop Transaction Fee' && fee !== null && typeof o.actual === 'number' && Math.abs(o.actual - fee) >= 0.5) {
+      delta += fee - o.actual;
+      return Object.assign({}, o, { actual: fee, no_data: false, note: 'TikTok settlement for the period (the same figure as the TikTok Shop section)' });
+    }
     const cut = o.label === 'TikTok Gifting' ? d.samples : o.label === 'US - Shipping Cost' ? d.ship : 0;
     if (!cut || typeof o.actual !== 'number' || o.no_data) return o;
     const take = Math.min(cut, Math.max(0, o.actual));
@@ -2053,7 +2066,7 @@ function applyProfitRule(md, site, month) {
   } else {
     if (!oc.length) return md;
     // 2026-12-22 (Tomer): ND.COM Profit = Net Sales − Other Costs − Total Marketing Spend, both as the page shows them.
-    const mktShown = site === 'com' && month && mktSpendShown && mktSpendShown.view === 'com|' + month ? mktSpendShown.total : null;
+    const pbm = profitBasisFor(site, month), mktShown = pbm ? pbm.total : null;
     cost = oc.reduce((t, o) => t + (o.actual || 0), 0) + (mktShown !== null ? mktShown : (md.channels || []).filter(c => !c.no_data).reduce((t, c) => t + (c.spend_actual || 0), 0));
   }
   const profit = net - cost;
@@ -4876,6 +4889,11 @@ function renderTikTokShop(monthData, opts = {}) {
     const adPrev = ttTxFeeFeed && ttTxFeeFeed.view === txView ? ttTxFeeFeed.ad : undefined;
     const txNow = txCur ? txCur.v : null;
     ttTxFeeFeed = { view: txView, v: txNow, ad: adFeeLines };
+    if (!opts.dry && state.site === 'com' && !monthData.pnl_closed && typeof txNow === 'number' && !isQuarter(state.month) && state.month !== 'YTD' && !isRangeKey(state.month)) {
+      const k = 'com|' + state.month, was = profitTxFee[k];
+      profitTxFee[k] = txNow;
+      if (was === undefined || Math.abs(was - txNow) >= 0.5) setTimeout(render, 0);
+    }
     if (!opts.dry && state.site === 'com' && (txPrev !== txNow || adPrev !== adFeeLines)) renderChannels(getMonthData());
   }
   paintTtProfitBox();
@@ -6200,7 +6218,7 @@ function renderChannels(monthData) {
   }
 
   const totSpendActual = dataChannels.reduce((s,c) => s + (c.spend_actual||0), 0);
-  { const next = { view: state.site + '|' + state.month, total: totSpendActual, dup: dataChannels.reduce((a, c) => c.aff_dup ? { samples: a.samples + c.aff_dup.samples, ship: a.ship + c.aff_dup.ship } : a, { samples: 0, ship: 0 }) }; const same = !!mktSpendShown && mktSpendShown.view === next.view && Math.abs(mktSpendShown.total - next.total) < 0.5 && Math.abs(mktSpendShown.dup.samples - next.dup.samples) < 0.5 && Math.abs(mktSpendShown.dup.ship - next.dup.ship) < 0.5; mktSpendShown = next; if (!same && state.site === 'com') setTimeout(render, 0); }
+  { const next = { view: state.site + '|' + state.month, total: totSpendActual, dup: dataChannels.reduce((a, c) => c.aff_dup ? { samples: a.samples + c.aff_dup.samples, ship: a.ship + c.aff_dup.ship } : a, { samples: 0, ship: 0 }) }; const same = !!mktSpendShown && mktSpendShown.view === next.view && Math.abs(mktSpendShown.total - next.total) < 0.5 && Math.abs(mktSpendShown.dup.samples - next.dup.samples) < 0.5 && Math.abs(mktSpendShown.dup.ship - next.dup.ship) < 0.5; mktSpendShown = next; if (next.view.startsWith('com|') && !isQuarter(state.month) && state.month !== 'YTD' && !isRangeKey(state.month) && !monthData.closed_sheet && !(monthData.channels || []).some(c => c.label === 'Organic' && c.closed_sheet)) profitBasis['com|' + state.month] = { total: next.total, dup: next.dup }; if (!same && state.site === 'com') setTimeout(render, 0); }
   const totSpendGoal = dataChannels.reduce((s,c) => s + (c.spend_goal||0), 0);
   // The TikTok Ads / TikTok Affiliates overlap is in both rows — taken off the
   // Total once, so it still equals Gross Sales.
