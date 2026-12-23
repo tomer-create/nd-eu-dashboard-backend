@@ -2227,7 +2227,7 @@ function applyPickPackRule(site, md) {
     const pp = md.pick_pack;
     if (!pp || !(pp.orders > 0)) return md;
     orders = pp.orders;
-    note = `${Math.round(orders).toLocaleString('en-US')} Mainfreight Warehouse orders × $${PICK_PACK_PER_ORDER.com.toFixed(2)}`;
+    note = `${Math.round(orders).toLocaleString('en-US')} orders fulfilled by Mainfreight Warehouse (Shopify Fulfillments report) × $${PICK_PACK_PER_ORDER.com.toFixed(2)}`;
   } else {
     const k = Array.isArray(md.kpis) ? md.kpis.find(x => x.label === 'Number of Orders') : null;
     if (!k || k.no_data || !(k.actual > 0) || !md.pick_pack) return md; // live period only
@@ -8412,7 +8412,7 @@ function renderDiscountSplit(monthData) {
   // should contain the 3 free gifts that been given from the order details"):
   // under each GWP item, the products given — value at retail, units, orders.
   // Months stored before show the item alone until they re-sync.
-  const giftRows = (b, i, open) => b.key !== 'gwp' || !Array.isArray(i.products) || !i.products.length ? ''
+  const giftRows = (b, i, open) => (b.key !== 'gwp' && b.key !== 'tiktok_creators') || !Array.isArray(i.products) || !i.products.length ? ''
     : i.products.filter(p => Math.abs(p.discount_value || 0) >= 0.005).map(p => `<tr class="disc-prog disc-gift-prod" data-group="${b.key}"${open ? '' : ' hidden'}>
       <td style="padding-left:44px;font-size:11px;color:var(--text-muted)">${escText(p.label)} <span style="font-size:10px">· ${n(p.units)} unit${p.units === 1 ? '' : 's'}</span></td>
       <td style="font-size:11px;color:var(--text-muted)">—</td>
