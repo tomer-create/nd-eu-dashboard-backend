@@ -1079,6 +1079,10 @@ const GOAL_CHANNELS = [
   { label: 'Pinterest', rev: ['Pinterest Ads', 'Pinterest'], cost: ['Pinterest Ads'] },
   { label: 'Snapchat', rev: ['Snapchet Ads', 'Snapchat Ads'], cost: ['Snapchat Ads'] },
   { label: 'Microsoft Ads', rev: ['Microsoft Ads'], cost: ['Microsoft Ads'], organicGuard: true },
+  // ChatGPT Ads goals (2026-12-23, Tomer: "goals from spreadsheet"): the sheet's
+  // "ChatGpt Ads" rows — revenue and cost on all three tabs; ND.IL's cost row is
+  // labelled just "ChatGpt".
+  { label: 'ChatGPT Ads', rev: ['ChatGpt Ads', 'ChatGPT Ads'], cost: ['ChatGpt Ads', 'ChatGPT Ads', 'ChatGpt', 'ChatGPT'] },
   { label: 'Organic', rev: ['Organic Revenue (P.N)'], spendZero: true, organicGuard: true },
   { label: 'TikTok Affiliates', rev: ['TikTok Affiliates'], cost: ['TIkTok Affiliate Commision', 'Commision'], costSites: ['com'] },
   { label: 'TikTok Organic', rev: ['TikTok Organic'], spendZero: true },
