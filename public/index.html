@@ -8331,45 +8331,21 @@ function discountView(md) {
   if (typeof md.discounts_total_abs === 'number') {
     const target = md.discounts_total_abs - platformAmt; // 2026-12-22: the lines tie to this within $3; subtracting the price discounts again made a −$75.6K "rounding" line
     const oItems = [];
-    const TOP_CODES = 15;
-    codeItems.slice(0, TOP_CODES).forEach(i => oItems.push({ ...i, label: i.key === 'codes' ? 'Other discount codes' : i.label }));
-    const restCodes = codeItems.slice(TOP_CODES);
-    if (restCodes.length) {
-      const sumOf = f => restCodes.reduce((s, i) => s + num(f(i)), 0);
-      oItems.push({ key: 'codes_more', label: `${restCodes.length} more discount codes`, discount_value: sumOf(i => i.discount_value), order_value: sumOf(i => i.order_value), orders: sumOf(i => i.orders), discounted_gross: sumOf(i => i.discounted_gross), orders_gross: sumOf(i => i.orders_gross) });
-    }
+    // 2026-12-23 (Tomer): no discount codes and no "retail above order price" / Samples lines under Other discounts.
+    // What they carried stays in the line below so the Total still equals the Goal Tracker's Discounts.
     if (cc) oItems.push({ ...cc.it });
     if (fs) oItems.push({ ...fs.it, label: 'Free shipping' });
-    // What the difference to Shopify's total is made of: the lines above are at
-    // retail value, while Shopify records each discount at the order's own
-    // price. Each item's retail-above-order-price amount is listed here (the
-    // Samples line is units × $5 instead of retail).
-    const gapItems = [];
-    let codeGap = 0;
-    sp0.buckets.forEach(b => (b.items || []).forEach(i => {
-      if (!i.key || i.key === 'tiktok_platform' || b.key === 'samples') return;
-      const g = num(i.discount_value) - num(typeof i.order_value === 'number' ? i.order_value : i.discount_value);
-      if (Math.abs(g) < 0.005) return;
-      if (i.key === 'codes' || i.key.startsWith('code:')) { codeGap += g; return; }
-      gapItems.push({ key: 'gap_' + i.key, label: `${i.label}: retail above order price`, discount_value: -g, orders: null });
-    }));
-    if (Math.abs(codeGap) >= 0.005) gapItems.push({ key: 'gap_codes', label: 'Discount codes: retail above order price', discount_value: -codeGap, orders: null });
-    const sampRetail = sp0.buckets.filter(b => b.key === 'samples').reduce((s, b) => s + num(b.discount_value), 0);
-    const sampShown = sb ? num(sb.discount_value) : sampRetail;
-    if (Math.abs(sampShown - sampRetail) >= 0.005) gapItems.push({ key: 'gap_samples', label: 'Samples: units × $5 instead of retail', discount_value: sampRetail - sampShown, orders: null });
-    gapItems.sort((x, y) => num(x.discount_value) - num(y.discount_value));
-    gapItems.forEach(g => oItems.push(g));
     const other = target - sumBuckets();
-    const explained = oItems.reduce((s, i) => s + num(i.discount_value), 0);
-    // 2026-12-22 (Tomer): no rounding line — every number in the breakdown adds up to the Goal Tracker's Discounts
-    // (Shopify less TikTok platform discounts); the small residual sits in Other discount codes.
-    const resid = other - explained;
+    const resid = other - oItems.reduce((s, i) => s + num(i.discount_value), 0);
     if (Math.abs(resid) >= 0.005) {
-      const ci = oItems.find(i => i.key === 'codes');
+      const ci = oItems.find(i => i.key === 'tiktok_cancelled');
       if (ci) ci.discount_value = num(ci.discount_value) + resid;
-      else oItems.push({ key: 'codes', label: 'Other discount codes', discount_value: resid, orders: null });
+      else oItems.push({ key: 'other_rest', label: 'Other discounts (not itemized)', discount_value: resid, orders: null });
     }
-    buckets.push({ key: 'other', label: 'Other discounts', discount_value: other, orders: oItems.reduce((s, i) => s + num(i.orders), 0), items: oItems });
+    const counted = oItems.slice();
+    // The TikTok platform discounts are listed here as a memo: not counted in Other discounts or the Total.
+    if (platform && Math.abs(num(platform.discount_value)) >= 0.005) oItems.push({ key: 'tiktok_platform_memo', memo: true, label: 'TikTok platform discount paid back to ND in TikTok’s settlement', discount_value: num(platform.discount_value), orders: num(platform.orders), orders_gross: platform.orders_gross });
+    buckets.push({ key: 'other', label: 'Other discounts', discount_value: other, orders: counted.reduce((s, i) => s + num(i.orders), 0), items: oItems });
     reconciliation = 0;
   }
   total.discount_value = sumBuckets();
@@ -8407,6 +8383,7 @@ function renderDiscountSplit(monthData) {
     : (i.key === 'tiktok_gap' ? ' <span style="color:var(--text-muted);font-size:10px">(in Shopify but not in TikTok’s seller / platform figures — cancelled orders’ discounts and retail-price valuation)</span>'
     // 2026-11-23: the gap split in two (see applyTikTokFunding in server.js).
     : i.key === 'tiktok_price' ? ' <span style="color:var(--text-muted);font-size:10px">(TikTok listing price below the Shopify price — Shopify books the difference as discount; not in TikTok’s seller / platform figures)</span>'
+    : i.key === 'tiktok_platform_memo' ? ' <span style="font-size:10px">(TikTok’s vouchers on TikTok Shop orders, taken off the Goal Tracker’s Discounts — not in the Other discounts amount or the Total)</span>'
     : i.key === 'tiktok_cancelled' ? ' <span style="color:var(--text-muted);font-size:10px">(discounts on TikTok orders cancelled and refunded — TikTok’s figures leave them out; the refunds are in Returns)</span>' : ''));
   // Gifts by product (2026-11-18, Tomer: "in Gifts: GWP breakdown "free gift"
   // should contain the 3 free gifts that been given from the order details"):
@@ -8434,14 +8411,14 @@ function renderDiscountSplit(monthData) {
       <td><strong>${ofDisc(b.discount_value)}</strong></td>
       <td><strong>${n(b.orders)}</strong></td>
       <td><strong>${ofGross(b.discount_value)}</strong></td>
-    </tr>` + items.map(i => `<tr class="disc-prog" data-group="${b.key}"${open ? '' : ' hidden'}>
+    </tr>` + items.map(i => `<tr class="disc-prog" data-group="${b.key}"${open ? '' : ' hidden'}${i.memo ? ' style="color:var(--text-muted);font-style:italic"' : ''}>
       <td style="padding-left:28px">${escText(i.label)}${itemNote(i)}</td>
       <td>${gs(i)}</td>
       <td>${fmtVal(i.discount_value || 0, 'currency-full')}</td>
       <td>${ratio(i)}</td>
-      <td>${ofDisc(i.discount_value)}</td>
+      <td>${i.memo ? '—' : ofDisc(i.discount_value)}</td>
       <td>${i.key === 'tiktok_gap' || i.key === 'tiktok_price' || i.orders === null || i.orders === undefined ? '—' : n(i.orders)}</td>
-      <td>${ofGross(i.discount_value)}</td>
+      <td>${i.memo ? '—' : ofGross(i.discount_value)}</td>
     </tr>` + giftRows(b, i, open)).join('');
   });
   const totalRow = `<tr class="total-row">
@@ -8464,9 +8441,9 @@ function renderDiscountSplit(monthData) {
     </tr>` : '';
   el.innerHTML = `<table class="dtable">
     <thead><tr><th style="text-align:left">Bucket</th><th title="Gross sales of the whole orders that got a discount from this bucket / item">Gross Sales</th><th title="At each product's retail price in Shopify (compare-at price when set, otherwise its price)">Discount $</th><th title="Discount $ ÷ the gross sales of the items it was taken off (Pro Artist → 30%, samples and gifts → 100%)">Discount Ratio</th><th>% of Discounts</th><th title="Orders that got a discount from this bucket / item">Orders</th><th title="Discount $ ÷ the period's store-wide Gross Sales">% of Gross Sales</th></tr></thead>
-    <tbody>${body}${totalRow}${platformRow}</tbody>
+    <tbody>${body}${totalRow}</tbody>
   </table>
-  <div style="margin-top:10px;font-size:11px;color:var(--text-muted)">${monthData.discounts_note ? escText(monthData.discounts_note) + ' ' : ''}Every product discount in Shopify for the period (TikTok Shop orders included; shipping discounts aren't part of Shopify's Discounts), read discount by discount — each discount counts in exactly one item, so the items add up to their bucket and the buckets to the Total. Click a bucket to open its items. Discount Ratio = Discount $ ÷ the gross sales of the items it was taken off (Pro Artist → 30%, samples and gifts → 100%). Orders: an order with discounts from two buckets is in both; the Total counts it once. Samples: Free Sample on site orders, one line per sample product at its retail price in Shopify (the sample SKUs are priced $5 / €5). Gifts: GWP to customers: free gifts (incl. the sheet's gift tags), the free makeup bag and the Glow / Glam tier gifts, each with the products given under it (units and orders). Gifts: TikTok creators: TikTok creator samples${state.site === 'com' || state.site === 'all' ? ' — the same figure as “Samples (TikTok Gifting)” in TikTok costs (the products’ cost, 20% of their price), once it has loaded' : ''}. Yotpo Loyalty: points redemptions (8-character upper-case fixed-amount codes in multiples of $0.10 — 10 points = $1), Birthday (any BDAY… code) and Refer a friend (REF…) codes. Sales: one line per sale in the "Evergreen Discounts Tags" sheet (the sale's discounts on orders carrying its tag)${sp.sale_tags_source === 'built-in' ? ' — the sheet couldn’t be read, so the sale list is the copy saved in the dashboard' : ''}; "Other % discounts" are percentage discounts on orders with no sale tag. Regular: TikTok seller discounts (ND pays)${sp.tiktok_funding && sp.tiktok_funding.source !== 'tiktok_orders' ? ' — TikTok’s seller / platform split isn’t available for this period yet, so the line shows both together' : ''}, Attentive's single-use codes, influencer / affiliate / campaign codes (incl. Collabs), Pro Artist, BA, bundles / sets, manual discounts and other offers; free-shipping discounts aren't shown. TikTok platform discounts (TikTok pays): TikTok's vouchers on TikTok Shop orders — shown under the Total and not included in it. Its amount is TikTok Seller Center's: the platform discounts of every TikTok order's SKUs, cancelled orders left out. "TikTok seller discounts (ND pays)" is TikTok Seller Center's seller discount the same way (cancelled orders left out). Shopify gets both as one discount per TikTok order; what Shopify has beyond TikTok's two figures is split into "TikTok product price discounts (ND pays)" (the TikTok listing price below the Shopify price) and "Cancelled TikTok orders", so the Total still equals Shopify's discounts. Values are at each product's retail price in Shopify (its compare-at price when set, otherwise its price). Gross Sales = the gross sales of the whole orders that got a discount from the bucket / item (an order in two buckets is in both; the Total counts it once). Total = the buckets added up — the same figure as the Discounts box in the Goal Tracker.</div>`;
+  <div style="margin-top:10px;font-size:11px;color:var(--text-muted)">${monthData.discounts_note ? escText(monthData.discounts_note) + ' ' : ''}Every product discount in Shopify for the period (TikTok Shop orders included; shipping discounts aren't part of Shopify's Discounts), read discount by discount — each discount counts in exactly one item, so the items add up to their bucket and the buckets to the Total. Click a bucket to open its items. Discount Ratio = Discount $ ÷ the gross sales of the items it was taken off (Pro Artist → 30%, samples and gifts → 100%). Orders: an order with discounts from two buckets is in both; the Total counts it once. Samples: Free Sample on site orders, one line per sample product at its retail price in Shopify (the sample SKUs are priced $5 / €5). Gifts: GWP to customers: free gifts (incl. the sheet's gift tags), the free makeup bag and the Glow / Glam tier gifts, each with the products given under it (units and orders). Gifts: TikTok creators: TikTok creator samples${state.site === 'com' || state.site === 'all' ? ' — the same figure as “Samples (TikTok Gifting)” in TikTok costs (the products’ cost, 20% of their price), once it has loaded' : ''}. Yotpo Loyalty: points redemptions (8-character upper-case fixed-amount codes in multiples of $0.10 — 10 points = $1), Birthday (any BDAY… code) and Refer a friend (REF…) codes. Sales: one line per sale in the "Evergreen Discounts Tags" sheet (the sale's discounts on orders carrying its tag)${sp.sale_tags_source === 'built-in' ? ' — the sheet couldn’t be read, so the sale list is the copy saved in the dashboard' : ''}; "Other % discounts" are percentage discounts on orders with no sale tag. Other discounts: Cancelled TikTok orders (with the small remainder between the lines above and Shopify’s Discounts) and free shipping; discount codes aren’t listed. Regular: TikTok seller discounts (ND pays)${sp.tiktok_funding && sp.tiktok_funding.source !== 'tiktok_orders' ? ' — TikTok’s seller / platform split isn’t available for this period yet, so the line shows both together' : ''}, Attentive's single-use codes, influencer / affiliate / campaign codes (incl. Collabs), Pro Artist, BA, bundles / sets, manual discounts and other offers; free-shipping discounts aren't shown. TikTok platform discount paid back to ND in TikTok’s settlement: TikTok's vouchers on TikTok Shop orders — listed under Other discounts as a memo line and not included in the Total. Its amount is TikTok Seller Center's: the platform discounts of every TikTok order's SKUs, cancelled orders left out. "TikTok seller discounts (ND pays)" is TikTok Seller Center's seller discount the same way (cancelled orders left out). Shopify gets both as one discount per TikTok order; what Shopify has beyond TikTok's two figures is split into "TikTok product price discounts (ND pays)" (the TikTok listing price below the Shopify price) and "Cancelled TikTok orders", so the Total still equals Shopify's discounts. Values are at each product's retail price in Shopify (its compare-at price when set, otherwise its price). Gross Sales = the gross sales of the whole orders that got a discount from the bucket / item (an order in two buckets is in both; the Total counts it once). Total = the buckets added up — the same figure as the Discounts box in the Goal Tracker.</div>`;
   el.querySelectorAll('.disc-toggle').forEach(btn => btn.addEventListener('click', () => {
     const k = btn.dataset.group;
     splitOpen[k] = !splitOpen[k];
