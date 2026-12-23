@@ -547,6 +547,62 @@ async function fetchOrdersForTierRevenue(site, startISO, endISO) {
   return fetchOrdersChunked(site, ORDERS_QUERY_TIER_REVENUE, startISO, endISO, 'tier');
 }
 
+// ChatGPT Ads revenue (2026-12-23, Tomer: "you are pulling the data from the
+// Orichi ChatGPT Ads Pixel app in Shopify under Performance under Campaigns
+// pull the total revenue"). The Orichi app marks every order it attributes to
+// ChatGPT on the order itself — a `_ocutm` note attribute holding JSON with
+// src "chatgpt.com" (plus a plain `utm_source` attribute) — and its Campaigns
+// total is the sum of those orders' total price (checked against its Orders
+// tab: order total incl. shipping and tax, e.g. #343913 $52.63). Read the
+// same marks here, so the dashboard's number is Orichi's number. Kept as its
+// own light query (id, cancelledAt, totalPrice, note attributes) so it can't
+// touch the tuned order-fetching paths above; the 'light' label also lets the
+// per-day cache keep past days.
+const ORDERS_QUERY_CHATGPT = `
+  query OrdersForChatgptAds($cursor: String, $searchQuery: String!) {
+    orders(first: 100, after: $cursor, query: $searchQuery, sortKey: CREATED_AT) {
+      pageInfo { hasNextPage endCursor }
+      edges {
+        node {
+          id
+          cancelledAt
+          totalPriceSet { shopMoney { amount } }
+          customAttributes { key value }
+        }
+      }
+    }
+  }
+`;
+const CHATGPT_SOURCE = /chatgpt|openai/i;
+function isChatgptAttributed(order) {
+  const attrs = Array.isArray(order && order.customAttributes) ? order.customAttributes : [];
+  for (const a of attrs) {
+    if (!a || !a.key) continue;
+    if (a.key === 'utm_source' && CHATGPT_SOURCE.test(String(a.value || ''))) return true;
+    if (a.key === '_ocutm') {
+      try {
+        const j = JSON.parse(a.value);
+        if (j && CHATGPT_SOURCE.test(String(j.src || ''))) return true;
+      } catch (err) { /* malformed attribute: not attributed */ }
+    }
+  }
+  return false;
+}
+// { revenue, orders } of the period's ChatGPT-attributed orders (cancelled
+// orders left out). Zero orders on a site means the Orichi pixel isn't
+// tracking there (or no ChatGPT sales yet) — the caller keeps Triple Whale's
+// number in that case.
+async function fetchChatgptAdsRevenue(site, startISO, endISO) {
+  const orders = await fetchOrdersChunked(site, ORDERS_QUERY_CHATGPT, startISO, endISO, 'light');
+  let revenue = 0, count = 0;
+  for (const o of orders) {
+    if (!o || o.cancelledAt || !isChatgptAttributed(o)) continue;
+    revenue += Number(o.totalPriceSet && o.totalPriceSet.shopMoney && o.totalPriceSet.shopMoney.amount) || 0;
+    count += 1;
+  }
+  return { revenue: Math.round(revenue * 100) / 100, orders: count };
+}
+
 // Slimmed-down version of ORDERS_QUERY for the YoY/MoM comparison periods.
 // aggregate() in src/aggregate.js reads gross_sales/orders (via lineItems +
 // totalDiscountsSet) AND per-product gross_sales (via lineItems.title) off
@@ -1770,6 +1826,8 @@ async function fetchCountrySessions(site, startISO, endISOExclusive) {
 }
 
 module.exports = {
+  fetchChatgptAdsRevenue,
+  isChatgptAttributed,
   fetchSalesByProductForTags,
   fetchProductImages,
   fetchSalesTimeseries,
