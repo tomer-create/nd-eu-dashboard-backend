@@ -1831,7 +1831,7 @@ function getSingleSiteMonthData(site, month) {
     if (!cached.scaled || cached.scaledSig !== sig) { const r = scaleSheetForRange(cached.data, month, site); cached.scaled = r.data; cached.scaledSig = r.sig; }
     liveData = cached.scaled;
   }
-  const built0 = applyProfitRule(applyPpcFeeRule(site, applyCollabsSpendRule(site, applyPickPackRule(site, applyTtDupCosts(site, month, applyCogsRule(site, cached ? mergeLiveIntoMonthData(base, liveData, site) : base))))), site, month);
+  const built0 = applyProfitRule(applyPpcFeeRule(site, applyCollabsSpendRule(site, applyPickPackRule(site, applyShippingRule(site, applyTtDupCosts(site, month, applyCogsRule(site, cached ? mergeLiveIntoMonthData(base, liveData, site) : base)))))), site, month);
   // 2026-12-22 (Tomer): ND.COM Profit = Net Sales − Other Costs − Total Marketing Spend, as the page shows them
   // (the month in progress; closed months keep the P&L sheet's costs).
   const built = (site === 'com' && cached && !built0.profit_live && !built0.pnl_closed && profitBasisFor(site, month))
@@ -2007,7 +2007,8 @@ async function buildSheetFeed(site, start, end) {
   }
   const pp = md.pick_pack;
   if (site === 'il' && pp && pp.all_lines > 0) formulas[48] = `=${Math.round(pp.all_lines)}*${IL_PICK_PACK_PER_LINE}`;
-  else if ((site === 'com' || site === 'eu') && pp && pp.orders > 0) formulas[48] = `=${Math.round(pp.lines)}*${PICK_PACK_PER_LINE}`;
+  else if (site === 'com' && pp && pp.orders > 0) formulas[48] = `=${Math.round(pp.orders)}*${PICK_PACK_PER_ORDER.com}`;
+  else if (site === 'eu' && pp && kv('Number of Orders') > 0) formulas[48] = `=${Math.round(kv('Number of Orders'))}*${PICK_PACK_PER_ORDER.eu}`;
   if (site !== 'il') formulas[60] = `=({col}50+{col}51+{col}52+{col}53+{col}54+{col}55)*${PPC_FEE_PCT * 100}%`; // IL: the sheet's fixed fee
   return { site, month: mKey, start, end, values, formulas, notes, check: { net_sales: r2(kv('Net Sales') || 0), gross_sales: r2(kv('Gross Sales') || 0) } };
 }
@@ -2022,35 +2023,70 @@ function profitBasisFor(site, month) { return site === 'com' && month ? profitBa
 // The month in progress takes TikTok's own settlement for the TikTok Shop Transaction Fee (the figure the TikTok Shop
 // section and the channel table already use) instead of the P&L sheet's cell, which only catches up when the sheet is updated.
 const profitTxFee = {};
-// 2026-12-22 (Tomer: "fix everything" after the TikTok Gifting check): the TikTok Affiliates marketing spend holds
-// commission + samples + sample shipping, so the same samples (Other Costs' TikTok Gifting) and the shipping of the
-// sample orders (inside the US - Shipping Cost line, which is every Shopify order × $11) were deducted twice from Profit.
-// Each is taken off Other Costs here, so Other Costs, Marketing Spend and Profit add up without a duplicate.
+// 2026-12-23 (Tomer: "TikTok Gifting should be equal to Samples (TikTok Gifting) from TikTok costs"): the month in
+// progress shows Other Costs' TikTok Gifting as the TikTok Shop section's Samples figure, and the TikTok Shop
+// Transaction Fee as TikTok's settlement. The samples and the shipping of the sample orders are also inside TikTok
+// Affiliates' marketing spend (Tomer chose to keep that), so applyProfitRule takes that overlap out once.
 function applyTtDupCosts(site, month, md) {
   if (site !== 'com' || !md || !Array.isArray(md.other_costs) || md.pnl_closed) return md;
-  const pb = profitBasisFor(site, month), d = pb ? pb.dup : { samples: 0, ship: 0 };
+  const pb = profitBasisFor(site, month), d = pb ? pb.dup : null;
   const fee = typeof profitTxFee['com|' + month] === 'number' ? profitTxFee['com|' + month] : null;
-  if ((!d || (!d.samples && !d.ship)) && fee === null) return md;
-  let delta = 0;
+  const samples = d && typeof d.samples === 'number' && d.samples > 0 ? d.samples : null;
+  if (samples === null && fee === null) return md;
+  if (samples !== null) md = ocSet(md, 'TikTok Gifting', samples, 'Samples (TikTok Gifting) from the TikTok Shop section’s costs');
+  if (fee !== null) md = ocSet(md, 'TikTok Shop Transaction Fee', fee, 'TikTok settlement for the period (the same figure as the TikTok Shop section)');
+  return md;
+}
+// Sets one Other Costs line to a value (with a note) and keeps the total and the shares in step.
+function ocSet(md, label, value, note) {
+  if (!md || !Array.isArray(md.other_costs) || typeof value !== 'number' || !isFinite(value)) return md;
+  const i = md.other_costs.findIndex(o => o.label === label);
+  if (i < 0) return md;
+  const o = md.other_costs[i], was = !o.no_data && typeof o.actual === 'number' ? o.actual : 0;
+  if (Math.abs(was - value) < 0.005 && !o.no_data) return md;
   const out = Object.assign({}, md);
-  out.other_costs = md.other_costs.map(o => {
-    if (o.label === 'TikTok Shop Transaction Fee' && fee !== null && typeof o.actual === 'number' && Math.abs(o.actual - fee) >= 0.5) {
-      delta += fee - o.actual;
-      return Object.assign({}, o, { actual: fee, no_data: false, note: 'TikTok settlement for the period (the same figure as the TikTok Shop section)' });
-    }
-    const cut = o.label === 'TikTok Gifting' ? d.samples : o.label === 'US - Shipping Cost' ? d.ship : 0;
-    if (!cut || typeof o.actual !== 'number' || o.no_data) return o;
-    const take = Math.min(cut, Math.max(0, o.actual));
-    if (!take) return o;
-    delta -= take;
-    return Object.assign({}, o, { actual: o.actual - take, note: o.label === 'TikTok Gifting' ? 'Counted once, in TikTok Affiliates spend (Marketing)' : 'Without the shipping of the TikTok sample orders — it is in TikTok Affiliates spend (Marketing)' });
-  });
-  if (delta && typeof md.total_other_costs_actual === 'number') {
-    out.total_other_costs_actual = md.total_other_costs_actual + delta;
+  out.other_costs = md.other_costs.slice();
+  out.other_costs[i] = Object.assign({}, o, { actual: value, no_data: false, note });
+  if (typeof md.total_other_costs_actual === 'number') {
+    out.total_other_costs_actual = md.total_other_costs_actual + (value - was);
     const t = out.total_other_costs_actual;
-    out.other_costs = out.other_costs.map(o => Object.assign({}, o, { ratio_of_total: t ? (o.actual || 0) / t : null }));
+    out.other_costs = out.other_costs.map(x => Object.assign({}, x, { ratio_of_total: t ? (x.actual || 0) / t : null }));
   }
   return out;
+}
+// 2026-12-23 (Tomer: "wrong formulas"): shipping lines by the order's shipping country (the live Shopify country table).
+//   ND.COM  US - Shipping Cost            = orders shipped to the USA × $11
+//           Swap (Global) Shipping Cost   = orders shipped outside the USA × $15
+//   ND.EU   Netherlands - Shipping Cost   = orders shipped to the Netherlands × €6
+//           Europe & ROW - Shipping Cost  = all other orders × €7.5
+// A closed month keeps the P&L sheet's figure; so does a period with no country table.
+const SHIP_RATES = { com: { us: 11, rest: 15 }, eu: { nl: 6, rest: 7.5 } };
+function countryOrders(md, re) {
+  const list = md && Array.isArray(md.by_country) ? md.by_country : null;
+  if (!list || !list.length) return null;
+  return list.filter(c => re.test(String(c.country || '').trim())).reduce((t, c) => t + (Number(c.orders) || 0), 0);
+}
+function applyShippingRule(site, md) {
+  if (!md || md.pnl_closed || !md.pick_pack || !Array.isArray(md.kpis) || !Array.isArray(md.other_costs)) return md; // live periods only (pick_pack comes with the live pull)
+  const k = md.kpis.find(x => x.label === 'Number of Orders');
+  const total = k && !k.no_data && typeof k.actual === 'number' ? k.actual : null;
+  if (total === null) return md;
+  const n = (v) => Math.round(v).toLocaleString('en-US');
+  if (site === 'com') {
+    const us = countryOrders(md, /^(united states( of america)?|usa?)$/i);
+    if (us === null) return md;
+    const r = SHIP_RATES.com, rest = Math.max(0, total - us);
+    md = ocSet(md, 'US - Shipping Cost', us * r.us, `${n(us)} orders shipped to the USA × $${r.us}`);
+    return ocSet(md, 'Swap (Global) Shipping Cost', rest * r.rest, `${n(rest)} orders shipped outside the USA × $${r.rest}`);
+  }
+  if (site === 'eu') {
+    const nl = countryOrders(md, /^(the )?netherlands$|^nl$/i);
+    if (nl === null) return md;
+    const r = SHIP_RATES.eu, rest = Math.max(0, total - nl);
+    md = ocSet(md, 'Netherlands - Shipping Cost', nl * r.nl, `${n(nl)} orders shipped to the Netherlands × €${r.nl}`);
+    return ocSet(md, 'Europe & ROW - Shipping Cost', rest * r.rest, `${n(rest)} orders shipped outside the Netherlands × €${r.rest}`);
+  }
+  return md;
 }
 function applyProfitRule(md, site, month) {
   if (!md || !md.profit_live || !Array.isArray(md.kpis)) return md;
@@ -2067,7 +2103,9 @@ function applyProfitRule(md, site, month) {
     if (!oc.length) return md;
     // 2026-12-22 (Tomer): ND.COM Profit = Net Sales − Other Costs − Total Marketing Spend, both as the page shows them.
     const pbm = profitBasisFor(site, month), mktShown = pbm ? pbm.total : null;
-    cost = oc.reduce((t, o) => t + (o.actual || 0), 0) + (mktShown !== null ? mktShown : (md.channels || []).filter(c => !c.no_data).reduce((t, c) => t + (c.spend_actual || 0), 0));
+    // The TikTok samples and the sample orders' shipping are in Other Costs (Gifting, US shipping) and in TikTok Affiliates' spend; counted once.
+    const overlap = pbm && pbm.dup ? (pbm.dup.samples || 0) + (pbm.dup.ship || 0) : 0;
+    cost = oc.reduce((t, o) => t + (o.actual || 0), 0) + (mktShown !== null ? mktShown : (md.channels || []).filter(c => !c.no_data).reduce((t, c) => t + (c.spend_actual || 0), 0)) - overlap;
   }
   const profit = net - cost;
   const margin = gross ? profit / gross : null;
@@ -2177,28 +2215,26 @@ function applyIlPickPackRule(md) {
 // 2026-11-23 (Tomer: "for the Pick & Pack Mainfreight lines should be
 // multiply by 1.8 per line"): $1.80 / €1.80 per line (was 5).
 const PICK_PACK_PER_LINE = 1.8;
+const PICK_PACK_PER_ORDER = { com: 1.8, eu: 5 };
 function applyPickPackRule(site, md) {
   if (md && md.pnl_closed) return md; // closed month: the P&L sheet's figure
   if (site === 'il') return applyIlPickPackRule(md);
-  const pp = md && md.pick_pack;
-  if (!pp || !(pp.orders > 0) || (site !== 'com' && site !== 'eu') || !md.other_costs) return md;
-  const label = 'Pick & Pack Fee';
-  if (!md.other_costs.some(o => o.label === label)) return md;
-  const ppCost = (pp.lines || 0) * PICK_PACK_PER_LINE;
-  let delta = 0;
-  const out = Object.assign({}, md);
-  out.other_costs = md.other_costs.map(o => {
-    if (o.label !== label) return o;
-    delta += ppCost - (o.actual || 0);
-    return Object.assign({}, o, { actual: ppCost, no_data: false,
-      note: `${pp.lines.toLocaleString('en-US')} lines (distinct products) in ${pp.orders.toLocaleString('en-US')} Mainfreight Warehouse orders × ${site === 'eu' ? '€' : '$'}${PICK_PACK_PER_LINE.toFixed(2)}` });
-  });
-  if (delta && typeof md.total_other_costs_actual === 'number') {
-    out.total_other_costs_actual = md.total_other_costs_actual + delta;
-    const t = out.total_other_costs_actual;
-    out.other_costs = out.other_costs.map(o => Object.assign({}, o, { ratio_of_total: t ? (o.actual || 0) / t : null }));
+  if ((site !== 'com' && site !== 'eu') || !md || !md.other_costs) return md;
+  // 2026-12-23 (Tomer: "wrong formulas"): ND.COM = all Mainfreight Warehouse orders × $1.8 (was their lines);
+  // ND.EU = the number of orders × €5.
+  let orders = null, note = '';
+  if (site === 'com') {
+    const pp = md.pick_pack;
+    if (!pp || !(pp.orders > 0)) return md;
+    orders = pp.orders;
+    note = `${Math.round(orders).toLocaleString('en-US')} Mainfreight Warehouse orders × $${PICK_PACK_PER_ORDER.com.toFixed(2)}`;
+  } else {
+    const k = Array.isArray(md.kpis) ? md.kpis.find(x => x.label === 'Number of Orders') : null;
+    if (!k || k.no_data || !(k.actual > 0) || !md.pick_pack) return md; // live period only
+    orders = k.actual;
+    note = `${Math.round(orders).toLocaleString('en-US')} orders × €${PICK_PACK_PER_ORDER.eu.toFixed(2)}`;
   }
-  return out;
+  return ocSet(md, 'Pick & Pack Fee', orders * PICK_PACK_PER_ORDER[site], note);
 }
 
 // Collabs Affiliate spend (2026-11-18, Tomer: "double check the numbers for
