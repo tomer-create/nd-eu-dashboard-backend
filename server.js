@@ -2,7 +2,7 @@ require('dotenv').config();
 const path = require('path');
 const express = require('express');
 const cors = require('cors');
-const { fetchProductImages, fetchSalesTimeseries, fetchRefundSplitByProduct, fetchCountrySessions, fetchOrders, fetchVoidedOrders, fetchOrdersLight, fetchOrdersForTierRevenue, fetchSalesReversals, fetchCostOfGoodsSold, fetchShopCampaignSpend, fetchMainfreightOrdersFulfilled, fetchTopReturnsByProduct, fetchCountryBreakdown, fetchUsStateBreakdown, fetchSalesSummary, fetchCustomerAcquisition, fetchProductRetailPrices, fetchCollabsCodeSales, fetchTopProductsAnalytics, fetchSalesByProductForTags, getAuthorizeUrl, exchangeCodeForToken, withFreshOrders, graphql: shopifyGraphql } = require('./src/shopify');
+const { fetchProductImages, fetchSalesTimeseries, fetchRefundSplitByProduct, fetchCountrySessions, fetchOrders, fetchVoidedOrders, fetchOrdersLight, fetchOrdersForTierRevenue, fetchSalesReversals, fetchCostOfGoodsSold, fetchShopCampaignSpend, fetchMainfreightOrdersFulfilled, fetchChatgptAdsRevenue, fetchTopReturnsByProduct, fetchCountryBreakdown, fetchUsStateBreakdown, fetchSalesSummary, fetchCustomerAcquisition, fetchProductRetailPrices, fetchCollabsCodeSales, fetchTopProductsAnalytics, fetchSalesByProductForTags, getAuthorizeUrl, exchangeCodeForToken, withFreshOrders, graphql: shopifyGraphql } = require('./src/shopify');
 const { aggregate } = require('./src/aggregate');
 const { singleFlight } = require('./src/singleflight');
 const { fetchDiscountTags, classify: classifyDiscountTags, FALLBACK: DISCOUNT_TAGS_COPY } = require('./src/discount-tags');
@@ -413,6 +413,8 @@ async function buildDataResponse({ site, start, end, compare }) {
   const voidedOrdersP = fetchVoidedOrders(site, start, end).catch((err) => { console.error(`fetchVoidedOrders failed for site=${site}:`, err.message); return null; });
   // Orders fulfilled by Mainfreight in the period (ND.COM Pick & Pack, 2026-12-23) — see fetchMainfreightOrdersFulfilled.
   const mainfreightP = site === 'com' ? fetchMainfreightOrdersFulfilled(site, start, end).catch((err) => { console.error(`fetchMainfreightOrdersFulfilled failed for site=${site}, keeping the order scan's count:`, err.message); return null; }) : Promise.resolve(null);
+  // ChatGPT Ads revenue (2026-12-23): the orders the Orichi ChatGPT Ads Pixel attributes to ChatGPT — see fetchChatgptAdsRevenue.
+  const chatgptP = fetchChatgptAdsRevenue(site, start, end).catch((err) => { console.error(`fetchChatgptAdsRevenue failed for site=${site}, keeping Triple Whale's ChatGPT Ads revenue:`, err.message); return null; });
   const [
     orders,
     yoyOrders,
@@ -585,6 +587,7 @@ async function buildDataResponse({ site, start, end, compare }) {
   current.kpis.cogs = resolveCogs(site, current.top_products, retailPrices, currentCogs);
   // Pick & Pack (2026-12-23, Tomer: "the number of orders fulfilled by Mainfreight is 10452"): the Fulfillments report's count (by fulfillment date)
   // replaces the order scan's count (by order date); the scan's figure stays as orders_created.
+  current.chatgpt_ads = await chatgptP;
   const mainfreightOrders = await mainfreightP;
   if (mainfreightOrders !== null && mainfreightOrders !== undefined) {
     const pp = current.pick_pack || {};
@@ -771,6 +774,25 @@ async function buildDataResponse({ site, start, end, compare }) {
       const j = list.findIndex((c) => c.label === 'RTB House');
       const row = { label: 'RTB House', no_data: false, spend_actual: pnlSheetRtbHouse.actual, revenue_actual: 0, orders: 0, cv_source: 'pixel', spend_source: pnlSheetRtbHouse.source === 'triple_whale' ? 'triple_whale' : 'pnl_sheet' };
       if (j !== -1) list[j] = row; else list.push(row);
+    }
+    if (!mergedChannels && list.length) result.channels = list;
+  }
+  // ChatGPT Ads revenue (2026-12-23, Tomer: "you are pulling the data from the
+  // Orichi ChatGPT Ads Pixel app in Shopify under Performance under Campaigns
+  // pull the total revenue. then for the spend you pulling from triple whale
+  // under spend"): the Orichi app's Campaigns total = the period's orders it
+  // marks as ChatGPT (see fetchChatgptAdsRevenue); Triple Whale keeps the
+  // spend. A site with no ChatGPT-marked orders in the period (no Orichi pixel
+  // there, or no ChatGPT sales yet) keeps Triple Whale's own number.
+  if (current.chatgpt_ads && current.chatgpt_ads.orders > 0) {
+    const cg = current.chatgpt_ads;
+    const list = mergedChannels || [];
+    const i = list.findIndex((c) => c.label === 'ChatGPT Ads');
+    if (i !== -1) {
+      const tw = list[i];
+      list[i] = { ...tw, no_data: false, spend_actual: tw.no_data ? 0 : (tw.spend_actual || 0), revenue_actual: cg.revenue, revenue_triple_whale: tw.no_data ? null : tw.revenue_actual, orders: cg.orders, revenue_source: 'orichi' };
+    } else {
+      list.push({ label: 'ChatGPT Ads', no_data: false, spend_actual: 0, revenue_actual: cg.revenue, orders: cg.orders, cv_source: 'channel', revenue_source: 'orichi', spend_source: 'triple_whale' });
     }
     if (!mergedChannels && list.length) result.channels = list;
   }
@@ -1374,7 +1396,7 @@ app.get('/api/pnl-goals', async (req, res) => {
 // creator-code orders, added 2026-10-08). Cached like /api/us-states.
 const channelsChangeCache = new BoundedMap(40);
 const channelsChangeInFlight = new Map();
-const CHANNELS_KV = 'channels_change_v1';
+const CHANNELS_KV = 'channels_change_v2';
 const channelsChangeTtlMs = (end) => (new Date(`${end}T00:00:00Z`).getTime() + 86400000 <= Date.now() ? 6 * 3600 : 15 * 60) * 1000;
 // Builds one channels-change payload (no caching here; see getChannelsChange).
 // `missing` = a comparison that was asked for failed, so it isn't kept.
@@ -1396,6 +1418,24 @@ async function buildChannelsChange({ site, start, end, yoy_start, yoy_end, prev_
     if (c.no_data) return;
     channels[c.label] = { cur: pick(cur, c.label), yoy: yoy ? pick(yoy, c.label) : null, prev: prev ? pick(prev, c.label) : null, cv_source: c.cv_source };
   });
+  // ChatGPT Ads (2026-12-23): revenue and orders are the Orichi pixel's marked
+  // orders, for the current period and both comparisons, so the changes compare
+  // Orichi with Orichi; spend stays Triple Whale's. A period with no marked
+  // orders has no comparison (null). Skipped when the current period has none.
+  const cgFor = (s, e) => fetchChatgptAdsRevenue(site, s, e).catch((err) => {
+    console.error(`channels-change chatgpt (site=${site} ${s}..${e}) failed:`, err.message);
+    return null;
+  });
+  const [cgCur, cgYoy, cgPrev] = await Promise.all([
+    cgFor(start, end),
+    yoy_start ? cgFor(yoy_start, yoy_end) : Promise.resolve(null),
+    prev_start ? cgFor(prev_start, prev_end) : Promise.resolve(null),
+  ]);
+  if (cgCur && cgCur.orders > 0) {
+    const on = (cg, tw) => (cg && cg.orders > 0 ? { spend: tw ? tw.spend : 0, revenue: cg.revenue, orders: cg.orders } : null);
+    const base = channels['ChatGPT Ads'] || { cur: null, yoy: null, prev: null, cv_source: 'channel' };
+    channels['ChatGPT Ads'] = { cur: on(cgCur, base.cur), yoy: yoy ? on(cgYoy, base.yoy) : null, prev: prev ? on(cgPrev, base.prev) : null, cv_source: base.cv_source };
+  }
   // Collabs Affiliate comes from the P&L sheet (no order count there), so
   // its Avg order uses the orders that used a Collabs creator code (see
   // fetchCollabsCodeSales). Never fails the request: until the store's
