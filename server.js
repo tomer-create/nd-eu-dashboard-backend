@@ -2,7 +2,7 @@ require('dotenv').config();
 const path = require('path');
 const express = require('express');
 const cors = require('cors');
-const { fetchProductImages, fetchSalesTimeseries, fetchRefundSplitByProduct, fetchCountrySessions, fetchOrders, fetchVoidedOrders, fetchOrdersLight, fetchOrdersForTierRevenue, fetchSalesReversals, fetchCostOfGoodsSold, fetchShopCampaignSpend, fetchTopReturnsByProduct, fetchCountryBreakdown, fetchUsStateBreakdown, fetchSalesSummary, fetchCustomerAcquisition, fetchProductRetailPrices, fetchCollabsCodeSales, fetchTopProductsAnalytics, fetchSalesByProductForTags, getAuthorizeUrl, exchangeCodeForToken, withFreshOrders, graphql: shopifyGraphql } = require('./src/shopify');
+const { fetchProductImages, fetchSalesTimeseries, fetchRefundSplitByProduct, fetchCountrySessions, fetchOrders, fetchVoidedOrders, fetchOrdersLight, fetchOrdersForTierRevenue, fetchSalesReversals, fetchCostOfGoodsSold, fetchShopCampaignSpend, fetchMainfreightOrdersFulfilled, fetchTopReturnsByProduct, fetchCountryBreakdown, fetchUsStateBreakdown, fetchSalesSummary, fetchCustomerAcquisition, fetchProductRetailPrices, fetchCollabsCodeSales, fetchTopProductsAnalytics, fetchSalesByProductForTags, getAuthorizeUrl, exchangeCodeForToken, withFreshOrders, graphql: shopifyGraphql } = require('./src/shopify');
 const { aggregate } = require('./src/aggregate');
 const { singleFlight } = require('./src/singleflight');
 const { fetchDiscountTags, classify: classifyDiscountTags, FALLBACK: DISCOUNT_TAGS_COPY } = require('./src/discount-tags');
@@ -411,6 +411,8 @@ async function buildDataResponse({ site, start, end, compare }) {
   // so Key Metrics' Discounts — still counts their discounts, so the
   // Discounts Breakdown's split reads them too (nothing else does).
   const voidedOrdersP = fetchVoidedOrders(site, start, end).catch((err) => { console.error(`fetchVoidedOrders failed for site=${site}:`, err.message); return null; });
+  // Orders fulfilled by Mainfreight in the period (ND.COM Pick & Pack, 2026-12-23) — see fetchMainfreightOrdersFulfilled.
+  const mainfreightP = site === 'com' ? fetchMainfreightOrdersFulfilled(site, start, end).catch((err) => { console.error(`fetchMainfreightOrdersFulfilled failed for site=${site}, keeping the order scan's count:`, err.message); return null; }) : Promise.resolve(null);
   const [
     orders,
     yoyOrders,
@@ -581,6 +583,14 @@ async function buildDataResponse({ site, start, end, compare }) {
   const voidedOrders = await voidedOrdersP;
   const current = applySalesReversals(applySalesSummary(aggregate(orders, { discountTags, splitExtraOrders: voidedOrders, site }), currentSalesSummary), currentReversals);
   current.kpis.cogs = resolveCogs(site, current.top_products, retailPrices, currentCogs);
+  // Pick & Pack (2026-12-23, Tomer: "the number of orders fulfilled by Mainfreight is 10452"): the Fulfillments report's count (by fulfillment date)
+  // replaces the order scan's count (by order date); the scan's figure stays as orders_created.
+  const mainfreightOrders = await mainfreightP;
+  if (mainfreightOrders !== null && mainfreightOrders !== undefined) {
+    const pp = current.pick_pack || {};
+    const rate = pp.rate || 1.8;
+    current.pick_pack = Object.assign({}, pp, { location: 'Mainfreight Warehouse', orders_created: pp.orders || 0, orders: mainfreightOrders, rate, cost: mainfreightOrders * rate, orders_basis: 'fulfilled' });
+  }
   // New vs. returning customers (added 2026-09-06) — see fetchCustomerAcquisition
   // in src/shopify.js. Attached the same way COGS is above: a plain field on
   // kpis, read by the frontend's LIVE_KPI_MAP ('New Users'/'Returning Users').
