@@ -811,6 +811,44 @@ async function fetchShopCampaignSpend(site, startISO, endISOExclusive) {
   return Number.isFinite(v) ? Math.abs(v) : 0;
 }
 
+// Mainfreight orders (2026-12-23, Tomer: "the Pick & Pack number is not
+// correct, the number of orders fulfilled by Mainfreight is 10452"): Shopify's
+// Fulfillments report counted by FULFILLMENT date and location, the figure the
+// P&L sheet uses. The order scan in aggregate.pickPack() counts by ORDER date
+// and the location a fulfillment order was assigned to, which leaves out
+// orders placed earlier (Black Friday backlog) that shipped in this period and
+// counts orders placed but not yet shipped. ND.COM Dec 1-23 2026: report 10,452
+// vs 5,726 from the scan. Returns the number of orders fulfilled from a
+// location whose name contains "Mainfreight" (0 when none); throws when the
+// report can't be read, and the caller keeps the scan's count.
+async function fetchMainfreightOrdersFulfilled(site, startISO, endISOExclusive) {
+  const untilDate = new Date(endISOExclusive + 'T00:00:00Z');
+  untilDate.setUTCDate(untilDate.getUTCDate() - 1);
+  const untilISO = untilDate.toISOString().slice(0, 10);
+  const q = `FROM fulfillments SHOW orders_fulfilled GROUP BY inventory_location_name SINCE ${startISO} UNTIL ${untilISO}`;
+  const gqlQuery = `
+    query MainfreightOrders($q: String!) {
+      shopifyqlQuery(query: $q) {
+        parseErrors
+        tableData { columns { name } rows }
+      }
+    }
+  `;
+  const data = await graphql(site, gqlQuery, { q });
+  const result = data.shopifyqlQuery;
+  if (result.parseErrors && result.parseErrors.length) {
+    throw new Error(`ShopifyQL parse error for "${site}" (query: ${q}): ${result.parseErrors.join('; ')}`);
+  }
+  const rows = (result.tableData && result.tableData.rows) || [];
+  let total = 0;
+  for (const r of rows) {
+    const name = Array.isArray(r) ? r[0] : r.inventory_location_name;
+    const n = Number(Array.isArray(r) ? r[1] : r.orders_fulfilled);
+    if (/mainfreight/i.test(String(name || '')) && Number.isFinite(n)) total += n;
+  }
+  return total;
+}
+
 // Per-product Returns breakdown (Section 3 "Top Return Products" on the
 // dashboard), live via ShopifyQL — added 2026-08-24 after Tomer reported
 // ND.EU's Top 15 Return Products section "doesn't show at all." That section
@@ -1753,6 +1791,7 @@ module.exports = {
   fetchSalesReversals,
   fetchCostOfGoodsSold,
   fetchShopCampaignSpend,
+  fetchMainfreightOrdersFulfilled,
   fetchTopReturnsByProduct,
   fetchCountryBreakdown,
   fetchSalesSummary,
