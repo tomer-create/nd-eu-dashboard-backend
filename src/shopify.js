@@ -547,70 +547,6 @@ async function fetchOrdersForTierRevenue(site, startISO, endISO) {
   return fetchOrdersChunked(site, ORDERS_QUERY_TIER_REVENUE, startISO, endISO, 'tier');
 }
 
-// ChatGPT Ads revenue (2026-12-23, Tomer: "you are pulling the data from the
-// Orichi ChatGPT Ads Pixel app in Shopify under Performance under Campaigns
-// pull the total revenue"). The Orichi app marks every order it attributes to
-// ChatGPT on the order itself — a `_ocutm` note attribute holding JSON with
-// src "chatgpt.com" — and its Campaigns
-// total is the sum of those orders' total price (checked against its Orders
-// tab: order total incl. shipping and tax, e.g. #343913 $52.63). Read the
-// same marks here, so the dashboard's number is Orichi's number. Kept as its
-// own light query (id, cancelledAt, totalPrice, note attributes) so it can't
-// touch the tuned order-fetching paths above; the 'light' label also lets the
-// per-day cache keep past days.
-const ORDERS_QUERY_CHATGPT = `
-  query OrdersForChatgptAds($cursor: String, $searchQuery: String!) {
-    orders(first: 100, after: $cursor, query: $searchQuery, sortKey: CREATED_AT) {
-      pageInfo { hasNextPage endCursor }
-      edges {
-        node {
-          id
-          cancelledAt
-          totalPriceSet { shopMoney { amount } }
-          customAttributes { key value }
-        }
-      }
-    }
-  }
-`;
-const CHATGPT_SOURCE = /chatgpt|openai/i;
-// Orichi's own mark: the `_ocutm` note attribute (JSON) its pixel writes on the
-// order, with src "chatgpt.com". A bare `utm_source` attribute is NOT Orichi's
-// (any ChatGPT link carries utm_source=chatgpt.com, and a store without the
-// Orichi pixel has it too), so it is only counted for the log below.
-function isOrichiChatgptOrder(order) {
-  const attrs = Array.isArray(order && order.customAttributes) ? order.customAttributes : [];
-  for (const a of attrs) {
-    if (!a || a.key !== '_ocutm') continue;
-    try {
-      const j = JSON.parse(a.value);
-      if (j && CHATGPT_SOURCE.test(String(j.src || ''))) return true;
-    } catch (err) { /* malformed attribute: not marked */ }
-  }
-  return false;
-}
-function hasChatgptUtmSource(order) {
-  const attrs = Array.isArray(order && order.customAttributes) ? order.customAttributes : [];
-  return attrs.some((a) => a && a.key === 'utm_source' && CHATGPT_SOURCE.test(String(a.value || '')));
-}
-// { revenue, orders } of the period's Orichi-marked ChatGPT orders (cancelled
-// orders left out). Zero orders on a site means the Orichi pixel isn't
-// tracking there (or no ChatGPT sales yet) — the caller keeps Triple Whale's
-// number in that case. Logs the Orichi-marked total next to the orders that
-// only carry the generic utm_source, to check against the app's own total.
-async function fetchChatgptAdsRevenue(site, startISO, endISO) {
-  const orders = await fetchOrdersChunked(site, ORDERS_QUERY_CHATGPT, startISO, endISO, 'light');
-  let revenue = 0, count = 0, utmRevenue = 0, utmCount = 0;
-  for (const o of orders) {
-    if (!o || o.cancelledAt) continue;
-    const total = Number(o.totalPriceSet && o.totalPriceSet.shopMoney && o.totalPriceSet.shopMoney.amount) || 0;
-    if (isOrichiChatgptOrder(o)) { revenue += total; count += 1; }
-    else if (hasChatgptUtmSource(o)) { utmRevenue += total; utmCount += 1; }
-  }
-  console.log(`chatgpt ads site=${site} ${startISO}..${endISO}: Orichi-marked ${count} orders $${revenue.toFixed(2)}; utm_source only (not counted) ${utmCount} orders $${utmRevenue.toFixed(2)}`);
-  return { revenue: Math.round(revenue * 100) / 100, orders: count };
-}
-
 // Slimmed-down version of ORDERS_QUERY for the YoY/MoM comparison periods.
 // aggregate() in src/aggregate.js reads gross_sales/orders (via lineItems +
 // totalDiscountsSet) AND per-product gross_sales (via lineItems.title) off
@@ -1834,8 +1770,6 @@ async function fetchCountrySessions(site, startISO, endISOExclusive) {
 }
 
 module.exports = {
-  fetchChatgptAdsRevenue,
-  isOrichiChatgptOrder,
   fetchSalesByProductForTags,
   fetchProductImages,
   fetchSalesTimeseries,
