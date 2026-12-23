@@ -347,7 +347,8 @@ function splitItemOf(a, isTikTok, owners, shopCur, ctx) {
     const k = yotpoKindOf(a, shopCur);
     if (k) return k.key === 'loyalty' ? 'points' : k.key;
     if (isAttentiveCode(String(a.code || ''))) return 'attentive';
-    return 'codes';
+    const code = String(a.code || '').trim().toUpperCase();
+    return code ? 'code:' + code : 'codes';
   }
   const owner = owners.get(appKey(a));
   // A line-item discount "owned" by a free-shipping tag isn't a shipping
@@ -497,6 +498,7 @@ function discountSplit(orders, owners, grossSales, discountTags, site) {
         // The sheet's gift rows (ND.IL / ND.EU, 2026-11-22): a free line on an
         // order with the row's tag, unless it's a sample, a tier gift, the
         // makeup bag, a points code or a TikTok order's discount.
+        if (item.startsWith('code:') && !itemAcc.has(item)) { bucketOf.set(item, 'regular'); itemAcc.set(item, { value: 0, orderValue: 0, orders: 0, discGross: 0 }); }
         if (giftRows.length && !isTikTok && orig > 0 && v >= orig * 0.99 && (item === 'free_gift' || item === 'offers' || item === 'manual' || item.startsWith('sale:'))) {
           const g = giftRows.find((x) => ctx.orderTags.has(x.tag));
           if (g) item = 'gift:' + g.tag;
@@ -532,7 +534,9 @@ function discountSplit(orders, owners, grossSales, discountTags, site) {
           const sk = item + '|' + li + '|' + (order.id || order.name);
           if (!sampleUnitsSeen.has(sk)) { sampleUnitsSeen.add(sk); const sa = itemAcc.get(item); sa.units = (sa.units || 0) + (Number(e.node.quantity) || 0); }
         }
-        if (GWP_ITEMS.has(item) || item.startsWith('gift:')) {
+        // TikTok creator samples (2026-12-23, Tomer: "under Gifts: TikTok creators
+        // add the product they get as a gift, e.g. Mini Bloom in December").
+        if (GWP_ITEMS.has(item) || item.startsWith('gift:') || item === 'tiktok_samples') {
           const m = giftProducts.get(item) || new Map(); giftProducts.set(item, m);
           const g = m.get(title) || { v: 0, ov: 0, units: 0, orders: new Set() };
           g.v += (v + up) * f; g.ov += v * f; g.orders.add(order.id || order.name || order);
@@ -578,6 +582,7 @@ function discountSplit(orders, owners, grossSales, discountTags, site) {
           // One item per product, biggest first (2026-11-05).
           ? [...itemAcc.keys()].filter((k) => k.startsWith('sample:')).sort((x, y) => itemAcc.get(y).value - itemAcc.get(x).value).map((k) => [k, k.slice(7)])
           : b.key === 'gwp' ? giftKeys.map((k) => [k, giftLabel.get(k)]).concat(b.items)
+          : b.key === 'regular' ? b.items.concat([...itemAcc.keys()].filter((k) => k.startsWith('code:')).sort((x, y) => itemAcc.get(y).value - itemAcc.get(x).value).map((k) => [k, k.slice(5)]))
           : b.items).map(([k, label]) => ({ key: k, label, discount_value: itemAcc.get(k).value, order_value: itemAcc.get(k).orderValue, orders: itemAcc.get(k).orders, discounted_gross: itemAcc.get(k).discGross, orders_gross: itemAcc.get(k).ordersGross || 0,
         ...(k.startsWith('sample:') ? { units: itemAcc.get(k).units || 0 } : {}),
         ...(giftProducts.has(k) ? { products: [...giftProducts.get(k).entries()].sort((x, y) => y[1].v - x[1].v).map(([title, g]) => ({ label: title, discount_value: g.v, order_value: g.ov, units: g.units, orders: g.orders.size })) } : {}) })),
@@ -1000,7 +1005,7 @@ function aggregate(orders, { tagLabels = DEFAULT_TAG_LABELS, discountTags = null
     // 23 (2026-11-19): Pinterest revenue on Triple Attribution Pixel CV.
     // 24 (2026-11-22): sheet tags match DISCOUNT-/OFFER- spellings; ND.IL /
     //   ND.EU sheet gift rows as their own GWP lines.
-    discounts_version: orders.length === 0 ? 28 : (sawDiscountApps ? (byApp && sawSourceName ? 28 : byApp ? 5 : 3) : 1),
+    discounts_version: orders.length === 0 ? 29 : (sawDiscountApps ? (byApp && sawSourceName ? 29 : byApp ? 5 : 3) : 1),
     discounts_by_app: byApp,
   };
 }
