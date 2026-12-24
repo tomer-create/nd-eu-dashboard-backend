@@ -383,7 +383,7 @@ const ORDERS_QUERY = `
             nodes { discountAllocations { allocatedAmountSet { shopMoney { amount } } discountApplication { index } } }
           }
           shippingAddress { countryCode }
-          fulfillmentOrders(first: 5) { nodes { assignedLocation { name } } }
+          fulfillmentOrders(first: 5) { nodes { status assignedLocation { name } } }
           lineItems(first: 100) {
             edges {
               node {
@@ -471,7 +471,7 @@ async function fetchOrders(site, startISO, endISO) {
 // instead of failing the whole sync. Second try (ND.EU / ND.IL's tokens
 // have no fulfillment-order scopes, 2026-11-17): the location of each
 // order's fulfillments (shipped orders only).
-const FO_LINE = /\n\s*fulfillmentOrders\(first: 5\) \{ nodes \{ assignedLocation \{ name \} \} \}/;
+const FO_LINE = /\n\s*fulfillmentOrders\(first: 5\) \{ nodes \{ status assignedLocation \{ name \} \} \}/;
 const ORDERS_QUERY_FULFILLMENTS = ORDERS_QUERY.replace(FO_LINE, '\n          fulfillments(first: 5) { location { name } }');
 const ORDERS_QUERY_NO_FO = ORDERS_QUERY.replace(FO_LINE, '');
 const locationQueryLevel = new Map(); // site -> 0 fulfillmentOrders, 1 fulfillments, 2 none
@@ -847,6 +847,41 @@ async function fetchMainfreightOrdersFulfilled(site, startISO, endISOExclusive) 
     if (/mainfreight/i.test(String(name || '')) && Number.isFinite(n)) total += n;
   }
   return total;
+}
+
+// Shipping charges collected from customers in the period, from Shopify's sales
+// report by shipping country (2026-12-24, Tomer: ND.COM US shipping cost = orders
+// shipped to the USA x $11 less the shipping charges from Shopify). Returns
+// { us, total } in the store currency; throws when the report can't be read and
+// the caller keeps the plain orders x rate figure.
+async function fetchShippingChargesByCountry(site, startISO, endISOExclusive) {
+  const untilDate = new Date(endISOExclusive + 'T00:00:00Z');
+  untilDate.setUTCDate(untilDate.getUTCDate() - 1);
+  const untilISO = untilDate.toISOString().slice(0, 10);
+  const q = `FROM sales SHOW shipping_charges GROUP BY shipping_country SINCE ${startISO} UNTIL ${untilISO}`;
+  const gqlQuery = `
+    query ShippingCharges($q: String!) {
+      shopifyqlQuery(query: $q) {
+        parseErrors
+        tableData { columns { name } rows }
+      }
+    }
+  `;
+  const data = await graphql(site, gqlQuery, { q });
+  const result = data.shopifyqlQuery;
+  if (result.parseErrors && result.parseErrors.length) {
+    throw new Error(`ShopifyQL parse error for "${site}" (query: ${q}): ${result.parseErrors.join('; ')}`);
+  }
+  const rows = (result.tableData && result.tableData.rows) || [];
+  let us = 0, total = 0;
+  for (const r of rows) {
+    const name = Array.isArray(r) ? r[0] : r.shipping_country;
+    const n = Number(Array.isArray(r) ? r[1] : r.shipping_charges);
+    if (!Number.isFinite(n)) continue;
+    total += n;
+    if (/^(united states( of america)?|usa?)$/i.test(String(name || '').trim())) us += n;
+  }
+  return { us: Math.round(us * 100) / 100, total: Math.round(total * 100) / 100 };
 }
 
 // Per-product Returns breakdown (Section 3 "Top Return Products" on the
@@ -1792,6 +1827,7 @@ module.exports = {
   fetchCostOfGoodsSold,
   fetchShopCampaignSpend,
   fetchMainfreightOrdersFulfilled,
+  fetchShippingChargesByCountry,
   fetchTopReturnsByProduct,
   fetchCountryBreakdown,
   fetchSalesSummary,
