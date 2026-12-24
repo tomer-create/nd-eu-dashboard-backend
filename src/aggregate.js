@@ -654,7 +654,7 @@ const PICK_PACK_LOCATION = /mainfreight/i;
 // per line"): every order's lines, whatever the location — all_orders /
 // all_lines, the same line definition; the frontend multiplies by ₪4.5.
 function pickPack(orders) {
-  let seen = false, orderCount = 0, lines = 0, allOrders = 0, allLines = 0;
+  let seen = false, orderCount = 0, lines = 0, allOrders = 0, allLines = 0, shippedCount = 0, bothCount = 0;
   for (const order of orders) {
     if (!order) continue;
     {
@@ -669,10 +669,17 @@ function pickPack(orders) {
     }
     // fulfillmentOrders (assigned warehouse) when the token can read them;
     // otherwise the location of the order's fulfillments (shipped orders).
-    let locs;
-    if ('fulfillmentOrders' in order) locs = ((order.fulfillmentOrders && order.fulfillmentOrders.nodes) || []).map((fo) => fo && fo.assignedLocation && fo.assignedLocation.name);
-    else if ('fulfillments' in order) locs = (order.fulfillments || []).map((f) => f && f.location && f.location.name);
-    else continue;
+    // 2026-12-24 (Tomer): the period's own orders that Mainfreight fulfilled, alone or together with the other warehouse —
+    // `shipped` = those whose Mainfreight fulfillment order is closed (fulfilled); `locs` (assigned) also holds the open ones.
+    let locs, mfShipped = false;
+    if ('fulfillmentOrders' in order) {
+      const fos = (order.fulfillmentOrders && order.fulfillmentOrders.nodes) || [];
+      locs = fos.map((fo) => fo && fo.assignedLocation && fo.assignedLocation.name);
+      mfShipped = fos.some((fo) => fo && fo.status === 'CLOSED' && PICK_PACK_LOCATION.test((fo.assignedLocation && fo.assignedLocation.name) || ''));
+    } else if ('fulfillments' in order) {
+      locs = (order.fulfillments || []).map((f) => f && f.location && f.location.name);
+      mfShipped = locs.some((n) => PICK_PACK_LOCATION.test(n || ''));
+    } else continue;
     seen = true;
     if (!locs.some((n) => PICK_PACK_LOCATION.test(n || ''))) continue;
     const ids = new Set();
@@ -685,9 +692,11 @@ function pickPack(orders) {
     if (!ids.size) continue;
     orderCount += 1;
     lines += ids.size;
+    if (mfShipped) shippedCount += 1;
+    if (locs.some((n) => n && !PICK_PACK_LOCATION.test(n))) bothCount += 1;
   }
   if (!seen) return allOrders ? { location: null, orders: 0, lines: 0, rate: PICK_PACK_RATE, cost: 0, all_orders: allOrders, all_lines: allLines } : undefined;
-  return { location: 'Mainfreight Warehouse', orders: orderCount, lines, rate: PICK_PACK_RATE, cost: lines * PICK_PACK_RATE, all_orders: allOrders, all_lines: allLines };
+  return { location: 'Mainfreight Warehouse', orders: orderCount, lines, rate: PICK_PACK_RATE, cost: lines * PICK_PACK_RATE, all_orders: allOrders, all_lines: allLines, orders_shipped: shippedCount, orders_both: bothCount };
 }
 
 function aggregate(orders, { tagLabels = DEFAULT_TAG_LABELS, discountTags = null, splitExtraOrders = null, site = null } = {}) {
