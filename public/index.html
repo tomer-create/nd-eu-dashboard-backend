@@ -2055,7 +2055,7 @@ function ocSet(md, label, value, note) {
   return out;
 }
 // 2026-12-23 (Tomer: "wrong formulas"): shipping lines by the order's shipping country (the live Shopify country table).
-//   ND.COM  US - Shipping Cost            = orders shipped to the USA × $11
+//   ND.COM  US - Shipping Cost            = orders shipped to the USA × $11 − Shopify's US shipping charges
 //           Swap (Global) Shipping Cost   = orders shipped outside the USA × $15
 //   ND.EU   Netherlands - Shipping Cost   = orders shipped to the Netherlands × €6
 //           Europe & ROW - Shipping Cost  = all other orders × €7.5
@@ -2076,7 +2076,9 @@ function applyShippingRule(site, md) {
     const us = countryOrders(md, /^(united states( of america)?|usa?)$/i);
     if (us === null) return md;
     const r = SHIP_RATES.com, rest = Math.max(0, total - us);
-    md = ocSet(md, 'US - Shipping Cost', us * r.us, `${n(us)} orders shipped to the USA × $${r.us}`);
+    // 2026-12-24 (Tomer): US shipping cost = orders shipped to the USA × $11 − the shipping charges from Shopify (US orders').
+    const sc = md.shipping_charges && typeof md.shipping_charges.us === 'number' ? md.shipping_charges.us : null;
+    md = ocSet(md, 'US - Shipping Cost', us * r.us - (sc || 0), sc === null ? `${n(us)} orders shipped to the USA × $${r.us}` : `${n(us)} orders shipped to the USA × $${r.us} − $${n(sc)} shipping charges collected (Shopify)`);
     return ocSet(md, 'Swap (Global) Shipping Cost', rest * r.rest, `${n(rest)} orders shipped outside the USA × $${r.rest}`);
   }
   if (site === 'eu') {
@@ -2227,7 +2229,8 @@ function applyPickPackRule(site, md) {
     const pp = md.pick_pack;
     if (!pp || !(pp.orders > 0)) return md;
     orders = pp.orders;
-    note = `${Math.round(orders).toLocaleString('en-US')} orders fulfilled by Mainfreight Warehouse (Shopify Fulfillments report) × $${PICK_PACK_PER_ORDER.com.toFixed(2)}`;
+    const tot = Array.isArray(md.kpis) ? md.kpis.find(x => x.label === 'Number of Orders') : null;
+    note = `${Math.round(orders).toLocaleString('en-US')} of the period's ${tot && typeof tot.actual === 'number' ? Math.round(tot.actual).toLocaleString('en-US') : ''} orders fulfilled by Mainfreight Warehouse (alone or with the other warehouse) × $${PICK_PACK_PER_ORDER.com.toFixed(2)}`;
   } else {
     const k = Array.isArray(md.kpis) ? md.kpis.find(x => x.label === 'Number of Orders') : null;
     if (!k || k.no_data || !(k.actual > 0) || !md.pick_pack) return md; // live period only
