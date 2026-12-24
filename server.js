@@ -2,7 +2,7 @@ require('dotenv').config();
 const path = require('path');
 const express = require('express');
 const cors = require('cors');
-const { fetchProductImages, fetchSalesTimeseries, fetchRefundSplitByProduct, fetchCountrySessions, fetchOrders, fetchVoidedOrders, fetchOrdersLight, fetchOrdersForTierRevenue, fetchSalesReversals, fetchCostOfGoodsSold, fetchShopCampaignSpend, fetchMainfreightOrdersFulfilled, fetchTopReturnsByProduct, fetchCountryBreakdown, fetchUsStateBreakdown, fetchSalesSummary, fetchCustomerAcquisition, fetchProductRetailPrices, fetchCollabsCodeSales, fetchTopProductsAnalytics, fetchSalesByProductForTags, getAuthorizeUrl, exchangeCodeForToken, withFreshOrders, graphql: shopifyGraphql } = require('./src/shopify');
+const { fetchProductImages, fetchSalesTimeseries, fetchRefundSplitByProduct, fetchCountrySessions, fetchOrders, fetchVoidedOrders, fetchOrdersLight, fetchOrdersForTierRevenue, fetchSalesReversals, fetchCostOfGoodsSold, fetchShopCampaignSpend, fetchMainfreightOrdersFulfilled, fetchShippingChargesByCountry, fetchTopReturnsByProduct, fetchCountryBreakdown, fetchUsStateBreakdown, fetchSalesSummary, fetchCustomerAcquisition, fetchProductRetailPrices, fetchCollabsCodeSales, fetchTopProductsAnalytics, fetchSalesByProductForTags, getAuthorizeUrl, exchangeCodeForToken, withFreshOrders, graphql: shopifyGraphql } = require('./src/shopify');
 const { aggregate } = require('./src/aggregate');
 const { singleFlight } = require('./src/singleflight');
 const { fetchDiscountTags, classify: classifyDiscountTags, FALLBACK: DISCOUNT_TAGS_COPY } = require('./src/discount-tags');
@@ -413,6 +413,8 @@ async function buildDataResponse({ site, start, end, compare }) {
   const voidedOrdersP = fetchVoidedOrders(site, start, end).catch((err) => { console.error(`fetchVoidedOrders failed for site=${site}:`, err.message); return null; });
   // Orders fulfilled by Mainfreight in the period (ND.COM Pick & Pack, 2026-12-23) — see fetchMainfreightOrdersFulfilled.
   const mainfreightP = site === 'com' ? fetchMainfreightOrdersFulfilled(site, start, end).catch((err) => { console.error(`fetchMainfreightOrdersFulfilled failed for site=${site}, keeping the order scan's count:`, err.message); return null; }) : Promise.resolve(null);
+  // Shipping charges collected (ND.COM US shipping cost, 2026-12-24) — see fetchShippingChargesByCountry.
+  const shipChargesP = site === 'com' ? fetchShippingChargesByCountry(site, start, end).catch((err) => { console.error(`fetchShippingChargesByCountry failed for site=${site}, US shipping stays orders x rate:`, err.message); return null; }) : Promise.resolve(null);
   const [
     orders,
     yoyOrders,
@@ -585,11 +587,16 @@ async function buildDataResponse({ site, start, end, compare }) {
   current.kpis.cogs = resolveCogs(site, current.top_products, retailPrices, currentCogs);
   // Pick & Pack (2026-12-23, Tomer: "the number of orders fulfilled by Mainfreight is 10452"): the Fulfillments report's count (by fulfillment date)
   // replaces the order scan's count (by order date); the scan's figure stays as orders_created.
+  current.shipping_charges = await shipChargesP;
   const mainfreightOrders = await mainfreightP;
-  if (mainfreightOrders !== null && mainfreightOrders !== undefined) {
-    const pp = current.pick_pack || {};
+  // 2026-12-24 (Tomer: the Fulfillments report's 10,691 can't line up with the month's 12,098 orders — it counts by fulfillment date, so
+  // November orders shipped in December are in it): Pick & Pack = the period's own orders that Mainfreight fulfilled (alone or together with
+  // the other warehouse). The report's figure stays as orders_report for comparison.
+  if (current.pick_pack && typeof current.pick_pack.orders_shipped === 'number') {
+    const pp = current.pick_pack;
     const rate = pp.rate || 1.8;
-    current.pick_pack = Object.assign({}, pp, { location: 'Mainfreight Warehouse', orders_created: pp.orders || 0, orders: mainfreightOrders, rate, cost: mainfreightOrders * rate, orders_basis: 'fulfilled' });
+    console.log(`pick&pack site=${site} ${start}..${end}: orders ${pp.all_orders}; Mainfreight assigned ${pp.orders} (fulfilled ${pp.orders_shipped}, also at the other warehouse ${pp.orders_both}); Fulfillments report ${mainfreightOrders === null || mainfreightOrders === undefined ? 'n/a' : mainfreightOrders}`);
+    current.pick_pack = Object.assign({}, pp, { location: 'Mainfreight Warehouse', orders_created: pp.orders, orders: pp.orders_shipped, rate, cost: pp.orders_shipped * rate, orders_basis: 'period_fulfilled', orders_report: mainfreightOrders === undefined ? null : mainfreightOrders });
   }
   // New vs. returning customers (added 2026-09-06) — see fetchCustomerAcquisition
   // in src/shopify.js. Attached the same way COGS is above: a plain field on
