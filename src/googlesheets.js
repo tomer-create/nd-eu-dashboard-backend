@@ -854,8 +854,13 @@ async function fetchPnlSheetTotalCost(site, start) {
     return { no_data: true };
   }
   const actual = parseNum(rows[rIdx] ? rows[rIdx][actualColIdx] : undefined);
+  // 2026-12-27 (Tomer): the dashboard shows the sheet's own Profit and Profit Margin for the month.
+  const pIdx = costRows.get('Profit');
+  const mIdx = costRows.get('Profit Margin');
+  const profit = pIdx === undefined ? null : parseNum(rows[pIdx] ? rows[pIdx][actualColIdx] : undefined);
+  const margin = mIdx === undefined ? null : parseNum(rows[mIdx] ? rows[mIdx][actualColIdx] : undefined);
   if (actual === null) return { no_data: true };
-  return { no_data: false, actual, source: 'pnl_sheet' };
+  return { no_data: false, actual, profit, margin, source: 'pnl_sheet' };
 }
 
 // Fetches this month's "Shop PPC" cost row directly from the sheet — added

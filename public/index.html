@@ -1758,6 +1758,9 @@ function mergeLiveIntoMonthData(monthData, live, site) {
       ? live.pnl_total_cost_actual
       : null;
 
+    // 2026-12-27 (Tomer): Profit and Profit Margin are the P&L sheet's own figures.
+    const sheetProfit = (live.pnl_profit_actual !== undefined && live.pnl_profit_actual !== null) ? live.pnl_profit_actual : null;
+    const sheetMargin = (live.pnl_margin_actual !== undefined && live.pnl_margin_actual !== null) ? live.pnl_margin_actual : null;
     let profitMomChange = null;
     let marginMomChange = null;
     if (netSales !== undefined && grossSales !== undefined && live.mom
@@ -1770,9 +1773,9 @@ function mergeLiveIntoMonthData(monthData, live, site) {
       const marginMomPrior = grossSalesMomPrior ? profitMomPrior / grossSalesMomPrior : null;
       // profit/margin (this sync's actual) are computed just below — compute
       // them here too so this block doesn't depend on evaluation order.
-      if (otherCostsTotal !== undefined && otherCostsTotal !== null) {
-        const profitNow = netSales - otherCostsTotal;
-        const marginNow = grossSales ? profitNow / grossSales : null;
+      if (sheetProfit !== null) {
+        const profitNow = sheetProfit;
+        const marginNow = sheetMargin;
         // ÷ |prior| like the backend's pctChange: a loss last month used to flip the sign
         // (−$67K → +$84K showed −225%) — 2026-10-29 review.
         profitMomChange = profitMomPrior ? (profitNow - profitMomPrior) / Math.abs(profitMomPrior) : null;
@@ -1780,9 +1783,9 @@ function mergeLiveIntoMonthData(monthData, live, site) {
       }
     }
 
-    if (netSales !== undefined && otherCostsTotal !== undefined && otherCostsTotal !== null) {
-      const profit = netSales - otherCostsTotal; // Net Sales − Total Cost
-      const margin = grossSales ? profit / grossSales : null; // Profit ÷ Gross Sales
+    if (sheetProfit !== null) {
+      const profit = sheetProfit;
+      const margin = sheetMargin;
       merged.kpis = merged.kpis.map(k => {
         if (k.label === 'Profit') {
           const goal = k.goal;

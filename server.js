@@ -811,6 +811,8 @@ async function buildDataResponse({ site, start, end, compare }) {
   // Cost" row couldn't be read this sync.
   if (pnlSheetTotalCost && !pnlSheetTotalCost.no_data) {
     result.pnl_total_cost_actual = pnlSheetTotalCost.actual;
+    if (pnlSheetTotalCost.profit !== null && pnlSheetTotalCost.profit !== undefined) result.pnl_profit_actual = pnlSheetTotalCost.profit;
+    if (pnlSheetTotalCost.margin !== null && pnlSheetTotalCost.margin !== undefined) result.pnl_margin_actual = pnlSheetTotalCost.margin;
   }
 
   // Blended ROAS (added 2026-09-07) — this KPI tile previously had NO
