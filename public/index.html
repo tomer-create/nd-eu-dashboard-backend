@@ -1431,6 +1431,8 @@ function mergeLiveIntoMonthData(monthData, live, site) {
   // Bundle Products (2026-11-16): Shopify bundles sold, by bundle.
   // Pick & Pack (2026-11-16): Mainfreight Warehouse lines × rate — see applyPickPackRule.
   if (live.pick_pack) merged.pick_pack = live.pick_pack;
+  // Shopify shipping charges collected on US orders (2026-12-27): the US shipping rule subtracts them (applyShippingRule).
+  if (live.shipping_charges) merged.shipping_charges = live.shipping_charges;
   // Gross Sales of new / returning customers (2026-11-18) — New Users /
   // Returning Users boxes.
   if (live.kpis && typeof live.kpis.new_customers_gross === 'number' && typeof live.kpis.returning_customers_gross === 'number') {
