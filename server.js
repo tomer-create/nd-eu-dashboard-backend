@@ -1381,7 +1381,8 @@ app.get('/api/pnl-goals', async (req, res) => {
 // creator-code orders, added 2026-10-08). Cached like /api/us-states.
 const channelsChangeCache = new BoundedMap(40);
 const channelsChangeInFlight = new Map();
-const CHANNELS_KV = 'channels_change_v3';
+// v4 (2026-12-27): ChatGPT Ads feed revenue now uses Triple Attribution; old saved copies rebuild.
+const CHANNELS_KV = 'channels_change_v4';
 const channelsChangeTtlMs = (end) => (new Date(`${end}T00:00:00Z`).getTime() + 86400000 <= Date.now() ? 6 * 3600 : 15 * 60) * 1000;
 // Builds one channels-change payload (no caching here; see getChannelsChange).
 // `missing` = a comparison that was asked for failed, so it isn't kept.
