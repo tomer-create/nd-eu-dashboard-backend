@@ -1756,7 +1756,7 @@ function mergeLiveIntoMonthData(monthData, live, site) {
     const grossSales = live.kpis.gross_sales !== undefined ? live.kpis.gross_sales : (grossSalesKpi ? grossSalesKpi.actual : undefined);
     const otherCostsTotal = (live.pnl_total_cost_actual !== undefined && live.pnl_total_cost_actual !== null)
       ? live.pnl_total_cost_actual
-      : merged.total_other_costs_actual;
+      : null;
 
     let profitMomChange = null;
     let marginMomChange = null;
@@ -1834,10 +1834,7 @@ function getSingleSiteMonthData(site, month) {
     liveData = cached.scaled;
   }
   const built0 = applyProfitRule(applyPpcFeeRule(site, applyCollabsSpendRule(site, applyPickPackRule(site, applyShippingRule(site, applyTtDupCosts(site, month, applyCogsRule(site, cached ? mergeLiveIntoMonthData(base, liveData, site) : base)))))), site, month);
-  // 2026-12-22 (Tomer): ND.COM Profit = Net Sales − Other Costs − Total Marketing Spend, as the page shows them
-  // (the month in progress; closed months keep the P&L sheet's costs).
-  const built = (site === 'com' && cached && !built0.profit_live && !built0.pnl_closed && profitBasisFor(site, month))
-    ? applyProfitRule(Object.assign({}, built0, { profit_live: true }), site, month) : built0;
+  const built = built0;
   return site === 'com' ? applyComPriorYear((!cached ? applyComHistPlatform(built, month) : built), month) : built;
 }
 // 2026-12-22 (Tomer: "for ND.COM and only for this board change all the net
@@ -2092,41 +2089,15 @@ function applyShippingRule(site, md) {
   }
   return md;
 }
-function applyProfitRule(md, site, month) {
+function applyProfitRule(md) {
   if (!md || !md.profit_live || !Array.isArray(md.kpis)) return md;
-  const kv = (l) => { const k = md.kpis.find(x => x.label === l); return k && !k.no_data && typeof k.actual === 'number' ? k.actual : null; };
-  const net = kv('Net Sales'), gross = kv('Gross Sales');
-  if (net === null) return md;
-  const oc = (md.other_costs || []).filter(o => !o.no_data);
-  const pcLine = oc.find(o => o.label === 'Product Cost');
-  let cost;
-  const pc = md.pnl_closed;
-  if (pc && typeof pc.total_cost === 'number' && typeof pc.product_cost === 'number' && pcLine) {
-    cost = pc.total_cost - pc.product_cost + (pcLine.actual || 0);
-  } else {
-    if (!oc.length) return md;
-    // 2026-12-22 (Tomer): ND.COM Profit = Net Sales − Other Costs − Total Marketing Spend, both as the page shows them.
-    const pbm = profitBasisFor(site, month), mktShown = pbm ? pbm.total : null;
-    // The TikTok samples and the sample orders' shipping are in Other Costs (Gifting, US shipping) and in TikTok Affiliates' spend; counted once.
-    const overlap = pbm && pbm.dup ? (pbm.dup.samples || 0) + (pbm.dup.ship || 0) : 0;
-    cost = oc.reduce((t, o) => t + (o.actual || 0), 0) + (mktShown !== null ? mktShown : (md.channels || []).filter(c => !c.no_data).reduce((t, c) => t + (c.spend_actual || 0), 0)) - overlap;
-  }
-  const profit = net - cost;
-  const margin = gross ? profit / gross : null;
-  const pr = md.profit_mom_prior;
-  const out = Object.assign({}, md, { profit_total_cost: cost });
-  out.kpis = md.kpis.map(k => {
-    if (k.label === 'Profit') {
-      const mom = pr && pr.profit ? (profit - pr.profit) / Math.abs(pr.profit) : k.mom;
-      return Object.assign({}, k, { actual: profit, no_data: false, mom, pct_of_goal: k.goal > 0 ? profit / k.goal : null });
-    }
-    if (k.label === 'Profit Margin') {
-      const mom = pr && pr.margin && margin !== null ? (margin - pr.margin) / Math.abs(pr.margin) : k.mom;
-      return Object.assign({}, k, { actual: margin, no_data: margin === null, mom, pct_of_goal: k.goal > 0 && margin !== null ? margin / k.goal : null });
-    }
-    return k;
+  // 2026-12-27 (Tomer): Profit = the P&L sheet's Profit, so the dashboard uses no cost of its own.
+  // With no sheet Total Cost for the month, Profit and Profit Margin stay blank.
+  return Object.assign({}, md, {
+    profit_total_cost: null,
+    kpis: md.kpis.map(k => (k.label === 'Profit' || k.label === 'Profit Margin')
+      ? Object.assign({}, k, { actual: null, no_data: true, mom: null, pct_of_goal: null }) : k),
   });
-  return out;
 }
 // ND.IL Product Cost / COGS (2026-10-15, Tomer: "the product cost for ND.IL
 // is wrong"; he chose "20% of Net Sales"). Same as the P&L sheet's IL
