@@ -2090,7 +2090,7 @@ app.get('/api/tiktok-shop/creator-gmv/diag', async (req, res) => {
 // its non-sample discount compared with TikTok's seller + platform discount.
 // Runs in the background (≈8k orders); call again until status is "done".
 // Aggregates and Shopify order numbers only — no customer data.
-const ttGapJobs = new Map();
+const ttGapJobs = new BoundedMap(20);
 const TT_GAP_QUERY = `
   query TtGap($cursor: String, $q: String!) {
     orders(first: 50, after: $cursor, query: $q, sortKey: CREATED_AT) {
@@ -2177,6 +2177,9 @@ async function runTtGap(start, end) {
   return { start, end, shopify_orders: shop.length, tiktok_orders: tt.size, shopify_discount: r2(shopTotal), gap: r2(Object.values(cats).reduce((t, c) => t + c.gap, 0)), categories: cats, matched_diff_by_shopify_titles: titlesGap };
 }
 app.get('/api/diag/tiktok-discount-gap', (req, res) => {
+  // QA 2026-12-27: starts a background pull of every TikTok + Shopify order, so it
+  // needs the admin token (it is not used by the dashboard page).
+  if (!adminOk(req)) return res.status(403).json({ error: 'Forbidden — add ?token=<ADMIN_SETUP_TOKEN>' });
   const start = String(req.query.start || ''), end = String(req.query.end || '');
   if (!US_STATES_DATE.test(start) || !US_STATES_DATE.test(end) || end <= start) return res.status(400).json({ error: 'start and end as YYYY-MM-DD' });
   const key = `${start}|${end}`;
@@ -2260,6 +2263,8 @@ app.get('/api/tiktok-shop/gifting', async (req, res) => {
 // payloads repeat exactly, and which fields the live payloads carry (field
 // names + count / sum of numeric values) so the points field can be found.
 app.get('/api/yotpo/diag', async (req, res) => {
+  // QA 2026-12-27: diagnostic output over the Yotpo event store; admin only.
+  if (!adminOk(req)) return res.status(403).json({ error: 'Forbidden — add ?token=<ADMIN_SETUP_TOKEN>' });
   const { site, start, end } = req.query;
   if (!YOTPO_VALID_SITES.includes(site) || !/^\d{4}-\d{2}-\d{2}$/.test(String(start)) || !/^\d{4}-\d{2}-\d{2}$/.test(String(end)) || end <= start
     || (Date.parse(end) - Date.parse(start)) / 86400000 > 120) {

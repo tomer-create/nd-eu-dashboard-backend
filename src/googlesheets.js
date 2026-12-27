@@ -1315,8 +1315,12 @@ async function fetchAttentiveCosts(site, start, end) {
   if (rows.some((r) => !r)) return null;
   const costs = {};
   Object.entries(ATTENTIVE_FEED_COLS).forEach(([label, col]) => {
-    if (rows.some((r) => r[col] === '')) return;
-    costs[label] = rows.reduce((t, r) => t + (Number(r[col]) || 0), 0);
+    // QA 2026-12-27: cells come back as displayed text ("1,234.56", "$12"), which
+    // Number() reads as NaN and used to add as 0. parseNum handles those; a cell
+    // that still can't be read drops the label (the P&L sheet figure stays).
+    const vals = rows.map((r) => parseNum(r[col]));
+    if (vals.some((v) => v === null)) return;
+    costs[label] = vals.reduce((t, v) => t + v, 0);
   });
   const through = rows.map((r) => r.through).filter(Boolean).sort().pop() || null;
   return Object.keys(costs).length ? { costs, through } : null;
