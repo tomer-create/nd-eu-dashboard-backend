@@ -1328,6 +1328,7 @@ async function fetchAttentiveCosts(site, start, end) {
 
 module.exports = {
   fetchAttentiveCosts,
+  parseNum,
   fetchPnlSheetMonthActuals,
   fetchPnlSheetChannels,
   fetchPnlSheetOtherCosts,
