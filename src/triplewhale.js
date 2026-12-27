@@ -523,14 +523,18 @@ async function fetchRtbHouseUtmRevenue(shopId, site, start, end) {
 // House query above: distinct orders and Triple Whale's "Order Revenue"
 // (Gross Sales − product discounts + shipping + taxes + fees + additional
 // revenue) from pixel_orders_table, `end` exclusive, lifetime window (the
-// table's default). Last Click, the store's default model: ND.COM Dec 1–27
-// 2026 = 14 orders / $965.78 (Triple Attribution would be 30 / $2,162.22 —
-// change CHATGPT_FEED_MODEL if Tomer wants that one). Only ND.COM is pulled:
+// table's default). Triple Attribution, like the RTB House UTM pull above: a
+// source/medium figure counts every order whose link carried the UTM tags,
+// including orders Triple Whale credits to another channel. Last Click gave
+// only the orders credited to ChatGPT (ND.COM Dec 1–27 2026: 14 orders /
+// $965.78); Triple Attribution gives 30 / $2,162.22. Only ND.COM is pulled:
 // on ND.EU and ND.IL ChatGPT orders arrive as "chatgpt.com" with no medium,
 // so a chatgpt.com / feed filter would turn their ChatGPT Ads revenue to 0.
 // Returns { revenue, orders } or null on failure.
+// 2026-12-27 (QA): switched from Last Click to Triple Attribution to match the
+// source/medium basis used for RTB House.
 const CHATGPT_FEED_SITES = ['com'];
-const CHATGPT_FEED_MODEL = 'Last Click';
+const CHATGPT_FEED_MODEL = 'Triple Attribution';
 async function fetchChatGptFeedRevenue(shopId, site, start, end) {
   const query = `
     SELECT
