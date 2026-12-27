@@ -233,7 +233,9 @@ async function getOpenPeriod({ site, start, end, compare, refresh }, build) {
   if (!hit && !refresh) {
     try {
       const snap = await readOpenSnapshot(site, start, end, compareKey);
-      if (snap && snap.payload && snap.payload.discounts_version >= PAYLOAD_VERSION && !(Array.isArray(snap.payload.partial_sources) && snap.payload.partial_sources.length)) {
+      // A saved copy from before the sheet Profit fields existed is not used when the sheet Total Cost is there (2026-12-27).
+      const profitOk = snap.payload && (snap.payload.pnl_total_cost_actual === undefined || snap.payload.pnl_profit_v === 1);
+      if (snap && snap.payload && profitOk && snap.payload.discounts_version >= PAYLOAD_VERSION && !(Array.isArray(snap.payload.partial_sources) && snap.payload.partial_sources.length)) {
         const at = new Date(snap.fetched_at).getTime();
         if (Date.now() - at < OPEN_DB_MAX_STALE_MS) {
           hit = { payload: snap.payload, at, partial: false, fromDb: true };

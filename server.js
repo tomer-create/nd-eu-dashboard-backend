@@ -813,6 +813,7 @@ async function buildDataResponse({ site, start, end, compare }) {
     result.pnl_total_cost_actual = pnlSheetTotalCost.actual;
     if (pnlSheetTotalCost.profit !== null && pnlSheetTotalCost.profit !== undefined) result.pnl_profit_actual = pnlSheetTotalCost.profit;
     if (pnlSheetTotalCost.margin !== null && pnlSheetTotalCost.margin !== undefined) result.pnl_margin_actual = pnlSheetTotalCost.margin;
+    result.pnl_profit_v = 1; // marks payloads that carry the sheet Profit fields (see month-cache.js)
   }
 
   // Blended ROAS (added 2026-09-07) — this KPI tile previously had NO
