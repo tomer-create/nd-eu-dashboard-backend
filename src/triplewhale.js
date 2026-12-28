@@ -268,12 +268,11 @@ const CHANNEL_MAP = [
   // ChatGPT Ads revenue = the platform's own CV via Triple Whale (channel-reported
   // conversion value) — 2026-12-22, Tomer: "for ChatGPT Ads revenue use the
   // platform CV from triple whale". Was Pixel CV (Last Click).
-  // 2026-12-27 (Tomer: "for ChatGPT Revenue pull from triple whale under
-  // source/medium the chatgpt.com / feed data for number of orders and order
-  // revenue"): on ND.COM the revenue and orders come from the UTM source
-  // chatgpt.com / medium feed instead — see fetchChatGptFeedRevenue() below.
-  // Spend still comes from this channel's row; ND.EU / ND.IL keep the
-  // platform CV above (their ChatGPT orders carry no "feed" medium).
+  // 2026-12-28 (Tomer: "for ChatGPT Ads you pulling the data from triple
+  // whale under ChatGPT Ads data, Spend and Platform CV for all boards"):
+  // all 3 boards use this channel's Spend and Channel (platform) CV. A
+  // chatgpt.com / feed source/medium override tried on 2026-12-27 for ND.COM
+  // was removed again.
   { ids: ['openai-ads'], label: 'ChatGPT Ads', cv: 'channel' },
   { ids: ['impact'], label: 'impact.com', cv: 'channel' },
   // Snapchat has used Channel CV since 2026-08-31 already (see DATA MODEL
@@ -459,29 +458,6 @@ async function fetchChannelPerformance(site, start, end) {
       };
     }
   }
-  // ChatGPT Ads revenue / orders by UTM source + medium (2026-12-27, Tomer:
-  // "for ChatGPT Revenue pull from triple whale under source/medium the
-  // chatgpt.com / feed data for number of orders and order revenue"). ND.COM
-  // only (see CHATGPT_FEED_SITES). Spend stays on the channel row's own
-  // figure from Triple Whale (0 while no ChatGPT ad spend is connected).
-  const chatIdx = channelRows.findIndex((r) => r.label === 'ChatGPT Ads');
-  if (chatIdx !== -1 && CHATGPT_FEED_SITES.includes(site)) {
-    const feed = await fetchChatGptFeedRevenue(shopId, site, start, end);
-    const curChat = channelRows[chatIdx];
-    if (feed && (feed.orders > 0 || !curChat.no_data)) {
-      channelRows[chatIdx] = {
-        ...curChat,
-        label: 'ChatGPT Ads',
-        no_data: false,
-        spend_actual: curChat.spend_actual || 0,
-        revenue_actual: feed.revenue,
-        orders: feed.orders,
-        cv_source: 'pixel',
-        cv_model: CHATGPT_FEED_MODEL,
-        revenue_basis: 'utm_chatgpt_feed',
-      };
-    }
-  }
   return channelRows;
 }
 
@@ -514,51 +490,6 @@ async function fetchRtbHouseUtmRevenue(shopId, site, start, end) {
     return { orders: Number(r.orders || 0), revenue: Number(r.revenue || 0) };
   } catch (err) {
     console.error(`Triple Whale RTB House UTM revenue errored for site=${site}:`, err.message);
-    return null;
-  }
-}
-
-// Orders from utm_source = chatgpt.com / utm_medium = feed (2026-12-27, see
-// the ChatGPT Ads block in fetchChannelPerformance). Same shape as the RTB
-// House query above: distinct orders and Triple Whale's "Order Revenue"
-// (Gross Sales − product discounts + shipping + taxes + fees + additional
-// revenue) from pixel_orders_table, `end` exclusive, lifetime window (the
-// table's default). Triple Attribution, like the RTB House UTM pull above: a
-// source/medium figure counts every order whose link carried the UTM tags,
-// including orders Triple Whale credits to another channel. Last Click gave
-// only the orders credited to ChatGPT (ND.COM Dec 1–27 2026: 14 orders /
-// $965.78); Triple Attribution gives 30 / $2,162.22. Only ND.COM is pulled:
-// on ND.EU and ND.IL ChatGPT orders arrive as "chatgpt.com" with no medium,
-// so a chatgpt.com / feed filter would turn their ChatGPT Ads revenue to 0.
-// Returns { revenue, orders } or null on failure.
-// 2026-12-27 (QA): switched from Last Click to Triple Attribution to match the
-// source/medium basis used for RTB House.
-const CHATGPT_FEED_SITES = ['com'];
-const CHATGPT_FEED_MODEL = 'Triple Attribution';
-async function fetchChatGptFeedRevenue(shopId, site, start, end) {
-  const query = `
-    SELECT
-      uniq(order_id) AS orders,
-      SUM(gross_product_sales - discount_amount_for_product + shipping_price + taxes + fees + additional_revenue) AS revenue
-    FROM pixel_orders_table
-    WHERE event_date >= '${start}' AND event_date < '${end}'
-      AND model = '${CHATGPT_FEED_MODEL}'
-      AND lower(utm_source) = 'chatgpt.com' AND lower(utm_medium) = 'feed'
-  `.trim();
-  try {
-    const res = await twSqlRequest(shopId, query, start, end);
-    if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      console.error(`Triple Whale ChatGPT feed revenue failed for site=${site} (${res.status}): ${body.slice(0, 300)}`);
-      return null;
-    }
-    const json = await res.json();
-    const rows = Array.isArray(json) ? json : json.rows || json.data || [];
-    const r = Array.isArray(rows) && rows[0];
-    if (!r) return null;
-    return { orders: Number(r.orders || 0), revenue: Number(r.revenue || 0) };
-  } catch (err) {
-    console.error(`Triple Whale ChatGPT feed revenue errored for site=${site}:`, err.message);
     return null;
   }
 }
